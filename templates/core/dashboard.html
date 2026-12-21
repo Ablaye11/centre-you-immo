@@ -119,6 +119,83 @@
 </div>
 {% endif %}
 
+{% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' or user.profile.role == 'secretary' %}
+{% if month_total_leases > 0 %}
+<div class="card animate-in mb-3" style="border-left: 4px solid {% if month_unpaid_count > 0 %}var(--warning){% else %}var(--success){% endif %};">
+    <div class="card-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--spacing-sm);">
+        <div>
+            <h3 class="card-title" style="display: flex; align-items: center; gap: 8px; margin: 0;">
+                <i data-lucide="calendar-check" style="color: {% if month_unpaid_count > 0 %}var(--warning){% else %}var(--success){% endif %}; width: 20px; height: 20px;"></i>
+                Suivi des Loyers — {{ current_month_label }}
+            </h3>
+            <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 4px 0 0 0;">
+                <strong>{{ month_paid_count }} / {{ month_total_leases }}</strong> locataire(s) ont payé &bull;
+                {% if month_unpaid_count > 0 %}
+                    <span style="color: var(--danger); font-weight: 700;">{{ month_unpaid_count }} locataire(s) n'ont pas encore payé ({{ month_remaining_amount }} FCFA restant)</span>
+                {% else %}
+                    <span style="color: var(--success); font-weight: 700;">Tous les locataires sont à jour pour ce mois !</span>
+                {% endif %}
+            </p>
+        </div>
+        <a href="{% url 'monthly_rent_tracker' %}?status=unpaid" class="btn {% if month_unpaid_count > 0 %}btn-primary{% else %}btn-outline{% endif %} btn-sm">
+            <i data-lucide="list-checks"></i> Voir tous les non-payés du mois
+        </a>
+    </div>
+    {% if month_unpaid_items %}
+    <div class="card-body" style="padding-top: 0;">
+        <div class="table-wrapper">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Boutique</th>
+                        <th>Locataire</th>
+                        <th>Téléphone</th>
+                        <th>Loyer</th>
+                        <th>Situation ({{ current_month_label }})</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in month_unpaid_items %}
+                    <tr>
+                        <td style="font-weight: 700;">{{ item.shop.shop_number }}</td>
+                        <td><a href="{% url 'tenant_detail' item.tenant.pk %}" style="font-weight: 600; color: var(--text-primary); text-decoration: none;">{{ item.tenant.full_name }}</a></td>
+                        <td>{{ item.tenant.phone }}</td>
+                        <td style="font-weight: 700;">{{ item.amount }} FCFA</td>
+                        <td>
+                            <span class="badge {% if item.is_overdue %}badge-danger{% else %}badge-warning{% endif %}">
+                                {{ item.status_label }}
+                            </span>
+                        </td>
+                        <td>
+                            <div style="display: flex; gap: 6px;">
+                                {% if item.invoice %}
+                                <button type="button" class="btn btn-primary btn-sm" onclick="openPayModal('{{ item.invoice.pk }}', '{{ item.invoice.invoice_number }}', '{{ item.amount }}', null)" title="Encaisser">
+                                    <i data-lucide="check"></i> Encaisser
+                                </button>
+                                {% else %}
+                                <button type="button" class="btn btn-primary btn-sm" onclick="openPayModal(null, 'Loyer {{ current_month_label }} ({{ item.tenant.full_name|escapejs }})', '{{ item.amount }}', '{% url 'quick_rent_action' item.lease.pk %}')" title="Émettre et encaisser en 1 clic">
+                                    <i data-lucide="check"></i> Encaisser
+                                </button>
+                                {% endif %}
+                                {% if item.tenant.whatsapp_phone %}
+                                <a href="https://api.whatsapp.com/send?phone={{ item.tenant.whatsapp_phone }}&text=Bonjour%20{{ item.tenant.full_name|urlencode }},%20nous%20vous%20rappelons%20le%20r%C3%A8glement%20de%20votre%20loyer%20de%20{{ current_month_label|urlencode }}%20d'un%20montant%20de%20{{ item.amount|urlencode }}%20FCFA%20pour%20la%20boutique%20{{ item.shop.shop_number|urlencode }}.%20Merci%20d'avance." target="_blank" class="btn btn-outline btn-sm btn-icon" title="Relancer via WhatsApp" style="color: #25d366; border-color: rgba(37, 211, 102, 0.25);">
+                                    <i data-lucide="message-square"></i>
+                                </a>
+                                {% endif %}
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
+{% endif %}
+
 {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
 {% if total_overdue_count > 0 %}
 <div class="alert-overdue-card card animate-in mb-3" style="border-left: 4px solid var(--danger); background: rgba(239, 68, 68, 0.03);">
@@ -181,6 +258,8 @@
         <form method="post" data-url-template="{% url 'mark_invoice_paid' 0 %}" class="flex-column gap-2" style="display: flex; flex-direction: column; gap: var(--spacing-sm);">
             {% csrf_token %}
             <input type="hidden" name="invoice_id" id="payModalInvoiceId">
+            <input type="hidden" name="month" value="{{ current_month_param }}">
+            <input type="hidden" name="action" value="pay">
             
             <div class="form-group" style="display: flex; flex-direction: column; gap: 4px;">
                 <label class="form-label" for="id_payment_method" style="font-size: 0.85rem; font-weight: 600; color: var(--text-secondary);">Mode de Paiement</label>

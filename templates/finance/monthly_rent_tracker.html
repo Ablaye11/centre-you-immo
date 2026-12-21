@@ -1,0 +1,287 @@
+{% extends 'base.html' %}
+
+{% block title %}Suivi des Loyers du Mois{% endblock %}
+{% block page_title %}Suivi des Loyers — {{ month_label }}{% endblock %}
+
+{% block content %}
+<div class="page-header animate-in">
+    <div>
+        <p>Voyez en un coup d'œil qui a payé et qui n'a pas encore payé son loyer pour <strong>{{ month_label }}</strong>.</p>
+    </div>
+    <div class="page-actions" style="display: flex; gap: var(--spacing-sm); align-items: center; flex-wrap: wrap;">
+        <a href="?month={{ prev_month }}&status={{ status_filter }}{% if q %}&q={{ q }}{% endif %}" class="btn btn-outline btn-sm" title="Mois précédent">
+            <i data-lucide="chevron-left"></i> Mois préc.
+        </a>
+        {% if not is_current_month %}
+        <a href="?month={{ current_month }}&status={{ status_filter }}" class="btn btn-outline btn-sm">
+            <i data-lucide="calendar"></i> Mois en cours
+        </a>
+        {% endif %}
+        <a href="?month={{ next_month }}&status={{ status_filter }}{% if q %}&q={{ q }}{% endif %}" class="btn btn-outline btn-sm" title="Mois suivant">
+            Mois suiv. <i data-lucide="chevron-right"></i>
+        </a>
+
+        {% if active_mall %}
+        <a href="{% url 'mall_register_print' active_mall.pk %}" target="_blank" class="btn btn-outline">
+            <i data-lucide="printer"></i> Registre Imprimable
+        </a>
+        {% endif %}
+
+        {% if not_invoiced_count > 0 %}
+        <form method="post" action="{% url 'generate_monthly_invoices' %}" style="margin: 0;" onsubmit="return confirm('Générer les {{ not_invoiced_count }} facture(s) manquante(s) pour {{ month_label }} ?');">
+            {% csrf_token %}
+            <input type="hidden" name="month" value="{{ selected_month }}">
+            <button type="submit" class="btn btn-primary">
+                <i data-lucide="zap"></i> Générer les {{ not_invoiced_count }} facture(s) de {{ month_label }}
+            </button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+
+{% if no_mall %}
+<div class="card animate-in" style="text-align:center; padding: 48px;">
+    <i data-lucide="building-2" style="width:48px; height:48px; color:var(--text-muted); margin-bottom:12px;"></i>
+    <h3>Aucun centre commercial sélectionné</h3>
+    <p class="text-muted">Veuillez sélectionner ou créer une propriété dans le menu du haut.</p>
+</div>
+{% else %}
+
+<!-- KPIs du mois -->
+<div class="stats-grid">
+    <div class="stat-card red animate-in">
+        <div class="stat-icon red">
+            <i data-lucide="alert-circle"></i>
+        </div>
+        <div class="stat-content">
+            <div class="stat-label">N'ont pas encore payé</div>
+            <div class="stat-value" style="color: var(--danger);">{{ unpaid_count }} locataire(s)</div>
+            <span class="stat-change down">Reste à percevoir : {{ total_remaining }} FCFA</span>
+        </div>
+    </div>
+
+    <div class="stat-card green animate-in">
+        <div class="stat-icon green">
+            <i data-lucide="check-circle-2"></i>
+        </div>
+        <div class="stat-content">
+            <div class="stat-label">Ont déjà payé</div>
+            <div class="stat-value">{{ paid_count }} / {{ total_leases }}</div>
+            <span class="stat-change up">Encaissé : {{ total_collected }} FCFA</span>
+        </div>
+    </div>
+
+    <div class="stat-card blue animate-in">
+        <div class="stat-icon blue">
+            <i data-lucide="wallet"></i>
+        </div>
+        <div class="stat-content">
+            <div class="stat-label">Total attendu ({{ month_label }})</div>
+            <div class="stat-value">{{ total_expected }} FCFA</div>
+            <span class="stat-change up">Taux de recouvrement : {{ collection_rate }}%</span>
+        </div>
+    </div>
+</div>
+
+<!-- Barre de filtre mois, onglets statut et recherche -->
+<div class="filter-bar animate-in mb-3" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <a href="?month={{ selected_month }}&status=unpaid{% if q %}&q={{ q }}{% endif %}" class="btn {% if status_filter == 'unpaid' %}btn-danger{% else %}btn-outline{% endif %} btn-sm">
+            <i data-lucide="x-circle"></i> Non payés ({{ unpaid_count }})
+        </a>
+        <a href="?month={{ selected_month }}&status=paid{% if q %}&q={{ q }}{% endif %}" class="btn {% if status_filter == 'paid' %}btn-success{% else %}btn-outline{% endif %} btn-sm">
+            <i data-lucide="check-circle"></i> Payés ({{ paid_count }})
+        </a>
+        <a href="?month={{ selected_month }}&status=all{% if q %}&q={{ q }}{% endif %}" class="btn {% if status_filter == 'all' %}btn-primary{% else %}btn-outline{% endif %} btn-sm">
+            <i data-lucide="list"></i> Tous ({{ total_leases }})
+        </a>
+    </div>
+
+    <form method="get" class="flex gap-2" style="align-items: center; flex: 1; max-width: 520px;">
+        <input type="hidden" name="status" value="{{ status_filter }}">
+        <input type="month" name="month" value="{{ selected_month }}" class="form-control" style="max-width: 170px;" onchange="this.form.submit()">
+        <div class="search-input" style="flex: 1;">
+            <i data-lucide="search" class="icon"></i>
+            <input type="text" name="q" placeholder="Chercher locataire, téléphone, N° boutique..." value="{{ q }}">
+        </div>
+        <button type="submit" class="btn btn-outline btn-sm">Filtrer</button>
+    </form>
+</div>
+
+<!-- Tableau principal -->
+<div class="card animate-in">
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center;">
+        <h3 class="card-title">
+            {% if status_filter == 'unpaid' %}
+                Locataires n'ayant pas encore payé — {{ month_label }}
+            {% elif status_filter == 'paid' %}
+                Locataires ayant payé — {{ month_label }}
+            {% else %}
+                Situation des Loyers — {{ month_label }}
+            {% endif %}
+        </h3>
+        <span class="text-muted" style="font-size: 0.85rem;">{{ rows|length }} affiché(s)</span>
+    </div>
+    <div class="card-body">
+        {% if rows %}
+        <div class="table-wrapper">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Boutique</th>
+                        <th>Locataire</th>
+                        <th>Téléphone</th>
+                        <th>Loyer ({{ month_label }})</th>
+                        <th>Statut du mois</th>
+                        <th>Arriérés antérieurs</th>
+                        <th>Actions rapides</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in rows %}
+                    <tr>
+                        <td style="font-weight: 700;">
+                            {{ row.shop.shop_number }}
+                            <div style="font-size: 0.75rem; font-weight: 400; color: var(--text-muted);">{{ row.shop.name }}</div>
+                        </td>
+                        <td>
+                            <a href="{% url 'tenant_detail' row.tenant.pk %}" style="font-weight: 600; color: var(--text-primary); text-decoration: none;">
+                                {{ row.tenant.full_name }}
+                            </a>
+                            {% if row.tenant.company_name %}
+                            <div style="font-size: 0.75rem; color: var(--text-muted);">{{ row.tenant.company_name }}</div>
+                            {% endif %}
+                        </td>
+                        <td>{{ row.tenant.phone }}</td>
+                        <td style="font-weight: 700;">{{ row.amount }} FCFA</td>
+                        <td>
+                            {% if row.status == 'paid' %}
+                                <span class="badge badge-success">✓ Payé</span>
+                                {% if row.invoice.paid_date %}
+                                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">le {{ row.invoice.paid_date|date:"d/m/Y" }}</div>
+                                {% endif %}
+                            {% elif row.status == 'overdue' %}
+                                <span class="badge badge-danger">⚠ En retard</span>
+                                <div style="font-size: 0.72rem; color: var(--danger); margin-top: 2px;">{{ row.invoice.invoice_number }}</div>
+                            {% elif row.status == 'pending' %}
+                                <span class="badge badge-warning">En attente</span>
+                                <div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">{{ row.invoice.invoice_number }}</div>
+                            {% else %}
+                                <span class="badge badge-danger" style="background: rgba(245, 158, 11, 0.12); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.3);">Non encore facturé</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if row.prior_unpaid_amount > 0 %}
+                                <span class="badge badge-danger">{{ row.prior_unpaid_amount }} FCFA ({{ row.prior_unpaid_count }})</span>
+                            {% else %}
+                                <span style="color: var(--text-muted); font-size: 0.82rem;">Aucun</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="flex gap-1" style="flex-wrap: wrap;">
+                                {% if row.is_unpaid %}
+                                    {% if row.invoice %}
+                                    <button type="button" class="btn btn-primary btn-sm" onclick="openPayModal('{{ row.invoice.pk }}', '{{ row.invoice.invoice_number }}', '{{ row.amount }}', null)">
+                                        <i data-lucide="check"></i> Encaisser
+                                    </button>
+                                    <a href="{% url 'invoice_pdf' row.invoice.pk %}?inline=true" target="_blank" class="btn btn-outline btn-sm btn-icon" title="Imprimer la facture">
+                                        <i data-lucide="printer"></i>
+                                    </a>
+                                    {% else %}
+                                    <button type="button" class="btn btn-primary btn-sm" onclick="openPayModal(null, 'Loyer {{ month_label }} ({{ row.tenant.full_name|escapejs }})', '{{ row.amount }}', '{% url 'quick_rent_action' row.lease.pk %}')">
+                                        <i data-lucide="check"></i> Encaisser
+                                    </button>
+                                    {% endif %}
+
+                                    {% if row.tenant.whatsapp_phone %}
+                                    <a href="https://api.whatsapp.com/send?phone={{ row.tenant.whatsapp_phone }}&text=Bonjour%20{{ row.tenant.full_name|urlencode }},%20nous%20vous%20rappelons%20le%20r%C3%A8glement%20de%20votre%20loyer%20de%20{{ month_label|urlencode }}%20d'un%20montant%20de%20{{ row.amount|urlencode }}%20FCFA%20pour%20la%20boutique%20{{ row.shop.shop_number|urlencode }}.%20Merci%20d'avance." target="_blank" class="btn btn-outline btn-sm btn-icon" title="Relancer sur WhatsApp" style="color: #25d366; border-color: rgba(37, 211, 102, 0.35);">
+                                        <i data-lucide="message-square"></i>
+                                    </a>
+                                    {% endif %}
+                                {% else %}
+                                    <a href="{% url 'invoice_pdf' row.invoice.pk %}?inline=true" target="_blank" class="btn btn-outline btn-sm" title="Imprimer le reçu">
+                                        <i data-lucide="printer"></i> Reçu PDF
+                                    </a>
+                                {% endif %}
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <i data-lucide="check-circle" style="color: var(--success);"></i>
+            {% if status_filter == 'unpaid' %}
+                <h3>Tous les locataires ont payé !</h3>
+                <p>Aucun loyer en attente pour {{ month_label }}.</p>
+            {% else %}
+                <h3>Aucun locataire actif trouvé</h3>
+                <p>Aucun bail actif ne correspond à votre recherche pour {{ month_label }}.</p>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Quick Pay Modal -->
+<div class="modal-overlay" id="payModal" onclick="closePayModal()">
+    <div class="modal-box" onclick="event.stopPropagation()">
+        <div class="modal-title" id="payModalTitle">Encaisser le loyer</div>
+        <div style="margin-bottom: 20px;">
+            <span style="font-size: 0.85rem; color: var(--text-muted);">Montant à encaisser :</span>
+            <div id="payModalAmount" style="font-size: 1.4rem; font-weight: 700; color: var(--success); margin-top: 4px;">0 FCFA</div>
+        </div>
+        <form method="post" id="trackerPayForm" data-url-template="{% url 'mark_invoice_paid' 0 %}" class="flex-column gap-2" style="display: flex; flex-direction: column; gap: var(--spacing-sm);">
+            {% csrf_token %}
+            <input type="hidden" name="invoice_id" id="payModalInvoiceId">
+            <input type="hidden" name="month" value="{{ selected_month }}">
+            <input type="hidden" name="action" value="pay">
+
+            <div class="form-group">
+                <label class="form-label" for="id_payment_method">Mode de Paiement</label>
+                <select name="payment_method" id="id_payment_method" class="form-control">
+                    <option value="cash">Espèces</option>
+                    <option value="mobile_money">Mobile Money (Wave / Orange Money)</option>
+                    <option value="bank_transfer">Virement bancaire</option>
+                    <option value="check">Chèque</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="id_notes">Notes / Référence (Optionnel)</label>
+                <textarea name="notes" id="id_notes" class="form-control" rows="2" placeholder="Ex: Reçu N°, Wave, chèque..."></textarea>
+            </div>
+
+            <div class="form-actions" style="margin-top: 20px; display: flex; justify-content: flex-end; gap: var(--spacing-sm);">
+                <button type="button" class="btn btn-outline" onclick="closePayModal()">Annuler</button>
+                <button type="submit" class="btn btn-primary">Confirmer l'encaissement</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    // Override openPayModal to also handle leases without an existing invoice yet
+    function openPayModal(invoiceId, label, amount, customActionUrl) {
+        const overlay = document.getElementById('payModal');
+        if (!overlay) return;
+        document.getElementById('payModalInvoiceId').value = invoiceId || '';
+        document.getElementById('payModalTitle').textContent = 'Encaisser — ' + label;
+        document.getElementById('payModalAmount').textContent = Number(amount).toLocaleString('fr-FR') + ' FCFA';
+
+        const form = document.getElementById('trackerPayForm');
+        if (customActionUrl) {
+            form.action = customActionUrl;
+        } else {
+            const template = form.getAttribute('data-url-template');
+            form.action = template.replace('0', invoiceId);
+        }
+        overlay.classList.add('open');
+    }
+</script>
+{% endblock %}

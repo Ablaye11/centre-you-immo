@@ -19,4 +19,6 @@ urlpatterns = [
     path('salaires/generer/', views.GenerateMonthlySalariesView.as_view(), name='generate_monthly_salaries'),
     path('cloture-mensuelle/', views.MonthlyClosureView.as_view(), name='monthly_closure'),
     path('factures-salaires/', views.InvoicesSalariesView.as_view(), name='invoices_salaries'),
+    path('suivi-loyers/', views.MonthlyRentTrackerView.as_view(), name='monthly_rent_tracker'),
+    path('suivi-loyers/bail/<int:lease_id>/action/', views.QuickRentActionView.as_view(), name='quick_rent_action'),
 ]

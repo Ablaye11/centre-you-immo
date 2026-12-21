@@ -9,6 +9,9 @@
         <p>Gérez les factures de loyer et suivez le paiement des salaires des employés du centre commercial.</p>
     </div>
     <div class="page-actions" style="display: flex; gap: var(--spacing-sm); align-items: center; flex-wrap: wrap;">
+        <a href="{% url 'monthly_rent_tracker' %}?status=unpaid" class="btn btn-accent">
+            <i data-lucide="calendar-check"></i> Suivi Loyers du Mois
+        </a>
         <form method="post" action="{% url 'generate_monthly_invoices' %}" style="margin: 0;">
             {% csrf_token %}
             <button type="submit" class="btn btn-primary">
@@ -116,9 +119,17 @@
 {% endif %}
 
 <!-- Filters -->
-<div class="filter-bar animate-in mb-3">
-    <form method="get" class="flex gap-2" style="width: 100%;">
-        <div class="search-input">
+<div class="filter-bar animate-in mb-3" style="display: flex; flex-direction: column; gap: 10px;">
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <a href="?{% if month_filter %}month={{ month_filter }}&{% endif %}{% if request.GET.q %}q={{ request.GET.q }}{% endif %}" class="btn {% if not status_filter %}btn-primary{% else %}btn-outline{% endif %} btn-sm">Toutes</a>
+        <a href="?status=unpaid{% if month_filter %}&month={{ month_filter }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn {% if status_filter == 'unpaid' %}btn-danger{% else %}btn-outline{% endif %} btn-sm">Non payées</a>
+        <a href="?status=overdue{% if month_filter %}&month={{ month_filter }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn {% if status_filter == 'overdue' %}btn-danger{% else %}btn-outline{% endif %} btn-sm">En retard</a>
+        <a href="?status=paid{% if month_filter %}&month={{ month_filter }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn {% if status_filter == 'paid' %}btn-success{% else %}btn-outline{% endif %} btn-sm">Payées</a>
+    </div>
+    <form method="get" class="flex gap-2" style="width: 100%; flex-wrap: wrap;">
+        <input type="hidden" name="status" value="{{ status_filter }}">
+        <input type="month" name="month" value="{{ month_filter }}" class="form-control" style="max-width: 170px;" onchange="this.form.submit()" title="Filtrer par mois">
+        <div class="search-input" style="flex: 1;">
             <i data-lucide="search" class="icon"></i>
             <input type="text" name="q" placeholder="Rechercher une facture (N°, locataire...) ou un salaire (nom de l'employé, poste)..." value="{{ request.GET.q }}">
         </div>

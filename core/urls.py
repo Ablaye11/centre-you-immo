@@ -11,6 +11,7 @@ urlpatterns = [
     path('db/reset/', views.ResetDatabaseView.as_view(), name='reset_database'),
     path('db/restore/', views.RestoreDatabaseView.as_view(), name='restore_database'),
     path('db/restore-backup/', views.RestoreBackupView.as_view(), name='restore_backup'),
+    path('db/clean-demo/', views.CleanDemoDataView.as_view(), name='clean_demo_data'),
     path('locataire/', tenant_portal.TenantDashboardView.as_view(), name='tenant_dashboard'),
     path('locataire/maintenance/signaler/', tenant_portal.TenantMaintenanceCreateView.as_view(), name='tenant_maintenance_create'),
     path('notifications/<int:pk>/lire/', views.MarkNotificationReadView.as_view(), name='mark_notification_read'),

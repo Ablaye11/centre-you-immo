@@ -44,10 +44,28 @@ class FinanceOverviewView(LoginRequiredMixin, TemplateView):
         # Balance
         context['net_balance'] = context['total_collected'] - context['total_expenses']
 
-        # Search filter
-        q = self.request.GET.get('q')
+        # Search & status/month filters
+        q = self.request.GET.get('q', '').strip()
+        status_filter = self.request.GET.get('status', '').strip()
+        month_filter = self.request.GET.get('month', '').strip()
         invoices = invoices_qs.order_by('-issue_date')
         expenses = expenses_qs.order_by('-date')
+
+        if status_filter in ('paid', 'pending', 'overdue'):
+            if status_filter == 'overdue':
+                today = timezone.now().date()
+                invoices = invoices.filter(Q(status='overdue') | Q(status='pending', due_date__lt=today))
+            else:
+                invoices = invoices.filter(status=status_filter)
+        elif status_filter == 'unpaid':
+            invoices = invoices.filter(status__in=['pending', 'overdue'])
+
+        if month_filter and '-' in month_filter:
+            try:
+                y_str, m_str = month_filter.split('-')
+                invoices = invoices.filter(issue_date__year=int(y_str), issue_date__month=int(m_str))
+            except (ValueError, TypeError):
+                pass
 
         if q:
             invoices = invoices.filter(
@@ -63,8 +81,10 @@ class FinanceOverviewView(LoginRequiredMixin, TemplateView):
                 Q(supplier__icontains=q)
             )
 
-        context['invoices'] = invoices[:20]
+        context['invoices'] = invoices[:50]
         context['expenses'] = expenses[:20]
+        context['status_filter'] = status_filter
+        context['month_filter'] = month_filter
         return context
 
 
@@ -146,53 +166,87 @@ class MarkInvoicePaidView(LoginRequiredMixin, View):
         return redirect('finance_overview')
 
 
+FRENCH_MONTHS = {
+    1: 'Janvier', 2: 'Février', 3: 'Mars', 4: 'Avril',
+    5: 'Mai', 6: 'Juin', 7: 'Juillet', 8: 'Août',
+    9: 'Septembre', 10: 'Octobre', 11: 'Novembre', 12: 'Décembre',
+}
+
+
+def _parse_month_param(month_str):
+    """Parse 'YYYY-MM' into (year, month, first_day, last_day, label). Defaults to current month."""
+    import datetime
+    today = timezone.now().date()
+    year, month = today.year, today.month
+    if month_str and '-' in month_str:
+        try:
+            y_s, m_s = month_str.split('-')[:2]
+            y_i, m_i = int(y_s), int(m_s)
+            if 2000 <= y_i <= 2100 and 1 <= m_i <= 12:
+                year, month = y_i, m_i
+        except (ValueError, TypeError):
+            pass
+
+    first_day = datetime.date(year, month, 1)
+    if month == 12:
+        last_day = datetime.date(year, 12, 31)
+    else:
+        last_day = datetime.date(year, month + 1, 1) - datetime.timedelta(days=1)
+    label = f"{FRENCH_MONTHS[month]} {year}"
+    return year, month, first_day, last_day, label
+
+
+def _next_invoice_number(year):
+    """Generate the next sequential invoice number FAC-YYYY-NNNN safely."""
+    prefix = f"FAC-{year}-"
+    existing = Invoice.objects.filter(invoice_number__startswith=prefix).values_list('invoice_number', flat=True)
+    max_seq = 0
+    for num in existing:
+        try:
+            seq = int(num.split('-')[-1])
+            if seq > max_seq:
+                max_seq = seq
+        except (ValueError, IndexError):
+            pass
+    return f"{prefix}{(max_seq + 1):04d}"
+
+
 class GenerateMonthlyInvoicesView(LoginRequiredMixin, View):
     """Auto-generate monthly rent invoices for all active leases of the active mall."""
 
     def post(self, request):
         from tenants.models import Lease
-        import datetime
 
         active_mall = request.active_mall
         if not active_mall:
             messages.error(request, "Aucun centre commercial actif sélectionné.")
             return redirect('finance_overview')
 
-        today = timezone.now().date()
-        month_label = today.strftime('%B %Y')
-        first_day = today.replace(day=1)
-        # Due date = last day of month
-        if today.month == 12:
-            last_day = today.replace(day=31)
-        else:
-            last_day = today.replace(month=today.month + 1, day=1) - datetime.timedelta(days=1)
+        month_param = request.POST.get('month') or request.GET.get('month')
+        year, month, first_day, last_day, month_label = _parse_month_param(month_param)
 
-        active_leases = Lease.objects.filter(shop__mall=active_mall, status='active').select_related('tenant', 'shop')
+        active_leases = Lease.objects.filter(
+            shop__mall=active_mall,
+            status='active',
+            start_date__lte=last_day,
+        ).select_related('tenant', 'shop')
         created_count = 0
         skipped_count = 0
 
         for lease in active_leases:
-            prefix = f"FAC-{today.year}-"
             already_exists = Invoice.objects.filter(
                 tenant=lease.tenant,
                 shop=lease.shop,
                 invoice_type='rent',
-                issue_date__year=today.year,
-                issue_date__month=today.month,
+                issue_date__year=year,
+                issue_date__month=month,
             ).exists()
 
             if already_exists:
                 skipped_count += 1
                 continue
 
-            last = Invoice.objects.filter(invoice_number__startswith=prefix).order_by('-invoice_number').first()
-            seq = 1
-            if last:
-                try:
-                    seq = int(last.invoice_number.split('-')[-1]) + 1
-                except ValueError:
-                    pass
-            inv_number = f"{prefix}{seq:04d}"
+            inv_number = _next_invoice_number(year)
 
             Invoice.objects.create(
                 invoice_number=inv_number,
@@ -210,11 +264,243 @@ class GenerateMonthlyInvoicesView(LoginRequiredMixin, View):
         if created_count > 0:
             messages.success(request, f"✅ {created_count} facture(s) de loyer générées pour {month_label}.")
         if skipped_count > 0:
-            messages.info(request, f"ℹ️ {skipped_count} bail(s) avaient déjà une facture ce mois-ci.")
+            messages.info(request, f"ℹ️ {skipped_count} bail(s) avaient déjà une facture pour {month_label}.")
         if created_count == 0 and skipped_count == 0:
-            messages.warning(request, "Aucun bail actif trouvé pour ce centre.")
+            messages.warning(request, "Aucun bail actif trouvé pour ce centre sur cette période.")
 
+        referer = request.META.get('HTTP_REFERER')
+        if referer:
+            return redirect(referer)
         return redirect('finance_overview')
+
+
+class MonthlyRentTrackerView(LoginRequiredMixin, TemplateView):
+    """Vue dédiée au suivi mensuel des loyers : qui a payé et qui n'a pas encore payé chaque mois."""
+    template_name = 'finance/monthly_rent_tracker.html'
+
+    def get_context_data(self, **kwargs):
+        import datetime
+        context = super().get_context_data(**kwargs)
+        context['active_menu'] = 'rent_tracker'
+
+        active_mall = self.request.active_mall
+        today = timezone.now().date()
+        month_param = self.request.GET.get('month', '')
+        year, month, first_day, last_day, month_label = _parse_month_param(month_param)
+
+        # Calcul mois précédent / suivant
+        prev_last_day = first_day - datetime.timedelta(days=1)
+        next_first_day = last_day + datetime.timedelta(days=1)
+
+        context['selected_month'] = f"{year:04d}-{month:02d}"
+        context['month_label'] = month_label
+        context['prev_month'] = f"{prev_last_day.year:04d}-{prev_last_day.month:02d}"
+        context['next_month'] = f"{next_first_day.year:04d}-{next_first_day.month:02d}"
+        context['current_month'] = today.strftime('%Y-%m')
+        context['is_current_month'] = (year == today.year and month == today.month)
+        context['today'] = today
+
+        status_filter = self.request.GET.get('status', 'all')
+        if status_filter not in ('all', 'unpaid', 'paid'):
+            status_filter = 'all'
+        context['status_filter'] = status_filter
+        q = self.request.GET.get('q', '').strip()
+        context['q'] = q
+
+        if not active_mall:
+            context['no_mall'] = True
+            context['rows'] = []
+            return context
+
+        from tenants.models import Lease
+        active_leases = Lease.objects.filter(
+            shop__mall=active_mall,
+            status='active',
+            start_date__lte=last_day,
+        ).select_related('tenant', 'shop', 'shop__floor').order_by('shop__shop_number')
+
+        # Factures de loyer du mois sélectionné
+        month_invoices = Invoice.objects.filter(
+            shop__mall=active_mall,
+            invoice_type='rent',
+            issue_date__year=year,
+            issue_date__month=month,
+        ).select_related('tenant', 'shop')
+
+        inv_map = {}
+        for inv in month_invoices:
+            key = (inv.shop_id, inv.tenant_id)
+            if key not in inv_map or inv.status == 'paid':
+                inv_map[key] = inv
+
+        # Arriérés des mois précédents (factures non payées émises avant ce mois)
+        prior_unpaid_qs = Invoice.objects.filter(
+            shop__mall=active_mall,
+            invoice_type='rent',
+            issue_date__lt=first_day,
+            status__in=['pending', 'overdue'],
+        ).values('shop_id', 'tenant_id').annotate(
+            prior_total=Sum('amount'),
+            prior_count=Count('id'),
+        )
+        prior_map = {
+            (row['shop_id'], row['tenant_id']): {
+                'amount': int(row['prior_total'] or 0),
+                'count': row['prior_count'],
+            }
+            for row in prior_unpaid_qs
+        }
+
+        all_rows = []
+        total_expected = 0
+        total_collected = 0
+        paid_count = 0
+        unpaid_count = 0
+        not_invoiced_count = 0
+
+        for lease in active_leases:
+            inv = inv_map.get((lease.shop_id, lease.tenant_id))
+            expected_amount = int(inv.amount) if inv else int(lease.monthly_rent)
+            total_expected += expected_amount
+
+            if inv and inv.status == 'paid':
+                row_status = 'paid'
+                is_unpaid = False
+                paid_count += 1
+                total_collected += int(inv.amount)
+            elif inv:
+                is_unpaid = True
+                unpaid_count += 1
+                if inv.status == 'overdue' or inv.due_date < today or (year, month) < (today.year, today.month):
+                    row_status = 'overdue'
+                else:
+                    row_status = 'pending'
+            else:
+                row_status = 'not_invoiced'
+                is_unpaid = True
+                unpaid_count += 1
+                not_invoiced_count += 1
+
+            prior = prior_map.get((lease.shop_id, lease.tenant_id), {'amount': 0, 'count': 0})
+
+            all_rows.append({
+                'lease': lease,
+                'tenant': lease.tenant,
+                'shop': lease.shop,
+                'invoice': inv,
+                'amount': expected_amount,
+                'status': row_status,
+                'is_unpaid': is_unpaid,
+                'prior_unpaid_amount': prior['amount'],
+                'prior_unpaid_count': prior['count'],
+            })
+
+        # Filtrage selon onglet et recherche
+        filtered_rows = all_rows
+        if status_filter == 'unpaid':
+            filtered_rows = [r for r in filtered_rows if r['is_unpaid']]
+        elif status_filter == 'paid':
+            filtered_rows = [r for r in filtered_rows if not r['is_unpaid']]
+
+        if q:
+            q_low = q.lower()
+            filtered_rows = [
+                r for r in filtered_rows
+                if q_low in r['tenant'].full_name.lower()
+                or q_low in (r['tenant'].phone or '').lower()
+                or q_low in (r['tenant'].company_name or '').lower()
+                or q_low in r['shop'].shop_number.lower()
+                or q_low in r['shop'].name.lower()
+            ]
+
+        # Trier : non payés en premier quand "Tous" est sélectionné
+        if status_filter == 'all':
+            filtered_rows.sort(key=lambda r: (0 if r['is_unpaid'] else 1, r['shop'].shop_number))
+
+        context['rows'] = filtered_rows
+        context['total_leases'] = len(all_rows)
+        context['paid_count'] = paid_count
+        context['unpaid_count'] = unpaid_count
+        context['not_invoiced_count'] = not_invoiced_count
+        context['total_expected'] = total_expected
+        context['total_collected'] = total_collected
+        context['total_remaining'] = max(0, total_expected - total_collected)
+        context['collection_rate'] = round((total_collected / total_expected * 100)) if total_expected > 0 else 0
+        return context
+
+
+class QuickRentActionView(LoginRequiredMixin, View):
+    """Crée (si absente) la facture du mois pour un bail et l'encaisse en 1 clic si demandé."""
+
+    def post(self, request, lease_id):
+        from django.db import transaction
+        from django.contrib.auth.models import User
+        from core.models import Notification
+        from tenants.models import Lease
+
+        lease = get_object_or_404(Lease, pk=lease_id)
+        month_param = request.POST.get('month') or request.GET.get('month')
+        action = request.POST.get('action', 'pay')
+        year, month, first_day, last_day, month_label = _parse_month_param(month_param)
+
+        with transaction.atomic():
+            inv = Invoice.objects.filter(
+                tenant=lease.tenant,
+                shop=lease.shop,
+                invoice_type='rent',
+                issue_date__year=year,
+                issue_date__month=month,
+            ).first()
+
+            if not inv:
+                inv = Invoice.objects.create(
+                    invoice_number=_next_invoice_number(year),
+                    tenant=lease.tenant,
+                    shop=lease.shop,
+                    invoice_type='rent',
+                    amount=lease.monthly_rent,
+                    issue_date=first_day,
+                    due_date=last_day,
+                    status='pending',
+                    description=f"Loyer mensuel — {month_label} — {lease.shop.name}",
+                )
+
+            if action == 'pay':
+                if inv.status != 'paid':
+                    inv.status = 'paid'
+                    inv.paid_date = timezone.now().date()
+                    inv.save()
+                    Payment.objects.create(
+                        invoice=inv,
+                        amount=inv.amount,
+                        payment_date=inv.paid_date,
+                        method=request.POST.get('payment_method', 'cash'),
+                        notes=request.POST.get('notes', ''),
+                    )
+                    admins = User.objects.filter(
+                        Q(is_superuser=True) | Q(profile__role__in=['admin', 'manager', 'accountant'])
+                    )
+                    for admin in admins:
+                        if admin != request.user:
+                            Notification.objects.create(
+                                user=admin,
+                                title="Paiement Reçu",
+                                message=f"Paiement de {inv.amount:,} FCFA enregistré pour la facture {inv.invoice_number} ({inv.tenant.full_name})",
+                                notif_type='success',
+                            )
+                    messages.success(
+                        request,
+                        f"✅ Loyer de {month_label} encaissé pour {lease.tenant.full_name} ({inv.amount} FCFA — Facture {inv.invoice_number})."
+                    )
+                else:
+                    messages.info(request, f"La facture {inv.invoice_number} est déjà payée.")
+            else:
+                messages.success(request, f"✅ Facture {inv.invoice_number} émise pour {lease.tenant.full_name} ({month_label}).")
+
+        referer = request.META.get('HTTP_REFERER')
+        if referer:
+            return redirect(referer)
+        return redirect('monthly_rent_tracker')
 
 
 class ExportInvoicesExcelView(LoginRequiredMixin, View):
@@ -1033,10 +1319,28 @@ class InvoicesSalariesView(LoginRequiredMixin, TemplateView):
         context['total_salaries'] = salaries_qs.aggregate(total=Sum('amount'))['total'] or 0
         context['net_balance'] = context['total_collected'] - context['total_salaries']
 
-        # Search filter
-        q = self.request.GET.get('q')
+        # Search & status/month filters
+        q = self.request.GET.get('q', '').strip()
+        status_filter = self.request.GET.get('status', '').strip()
+        month_filter = self.request.GET.get('month', '').strip()
         invoices = invoices_qs.order_by('-issue_date')
         salaries = salaries_qs.order_by('-date')
+
+        if status_filter in ('paid', 'pending', 'overdue'):
+            if status_filter == 'overdue':
+                today_dt = timezone.now().date()
+                invoices = invoices.filter(Q(status='overdue') | Q(status='pending', due_date__lt=today_dt))
+            else:
+                invoices = invoices.filter(status=status_filter)
+        elif status_filter == 'unpaid':
+            invoices = invoices.filter(status__in=['pending', 'overdue'])
+
+        if month_filter and '-' in month_filter:
+            try:
+                y_str, m_str = month_filter.split('-')[:2]
+                invoices = invoices.filter(issue_date__year=int(y_str), issue_date__month=int(m_str))
+            except (ValueError, TypeError):
+                pass
 
         if q:
             invoices = invoices.filter(
@@ -1054,6 +1358,8 @@ class InvoicesSalariesView(LoginRequiredMixin, TemplateView):
 
         context['invoices'] = invoices[:50]
         context['salaries'] = salaries[:50]
+        context['status_filter'] = status_filter
+        context['month_filter'] = month_filter
 
         # Monthly closure status for the banner
         today = timezone.now().date()

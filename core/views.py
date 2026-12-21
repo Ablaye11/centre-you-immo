@@ -109,6 +109,70 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 
         context['monthly_chart_data'] = json.dumps(monthly_data)
 
+        # ── Suivi des loyers du mois en cours (tous baux actifs) ──────────────
+        FRENCH_MONTHS = {
+            1: 'Janvier', 2: 'Février', 3: 'Mars', 4: 'Avril',
+            5: 'Mai', 6: 'Juin', 7: 'Juillet', 8: 'Août',
+            9: 'Septembre', 10: 'Octobre', 11: 'Novembre', 12: 'Décembre'
+        }
+        context['current_month_label'] = f"{FRENCH_MONTHS[today.month]} {today.year}"
+        context['current_month_param'] = today.strftime('%Y-%m')
+
+        active_leases_qs = Lease.objects.filter(
+            shop__mall=active_mall,
+            status='active'
+        ).select_related('tenant', 'shop').order_by('shop__shop_number')
+
+        month_rent_invoices = Invoice.objects.filter(
+            shop__mall=active_mall,
+            invoice_type='rent',
+            issue_date__year=today.year,
+            issue_date__month=today.month,
+        )
+        month_inv_map = {}
+        for inv in month_rent_invoices:
+            key = (inv.shop_id, inv.tenant_id)
+            # Garder en priorité une facture payée, sinon la plus récente
+            if key not in month_inv_map or inv.status == 'paid':
+                month_inv_map[key] = inv
+
+        month_paid_count = 0
+        month_unpaid_count = 0
+        month_expected_amount = 0
+        month_collected_amount = 0
+        month_unpaid_items = []
+
+        for lease in active_leases_qs:
+            inv = month_inv_map.get((lease.shop_id, lease.tenant_id))
+            expected = int(inv.amount) if inv else int(lease.monthly_rent)
+            month_expected_amount += expected
+            if inv and inv.status == 'paid':
+                month_paid_count += 1
+                month_collected_amount += int(inv.amount)
+            else:
+                month_unpaid_count += 1
+                if len(month_unpaid_items) < 10:
+                    month_unpaid_items.append({
+                        'lease': lease,
+                        'tenant': lease.tenant,
+                        'shop': lease.shop,
+                        'invoice': inv,
+                        'amount': expected,
+                        'status_label': (
+                            'En retard' if (inv and (inv.status == 'overdue' or inv.due_date < today))
+                            else ('Facture en attente' if inv else 'Facture non émise')
+                        ),
+                        'is_overdue': bool(inv and (inv.status == 'overdue' or inv.due_date < today)),
+                    })
+
+        context['month_total_leases'] = month_paid_count + month_unpaid_count
+        context['month_paid_count'] = month_paid_count
+        context['month_unpaid_count'] = month_unpaid_count
+        context['month_expected_amount'] = month_expected_amount
+        context['month_collected_amount'] = month_collected_amount
+        context['month_remaining_amount'] = max(0, month_expected_amount - month_collected_amount)
+        context['month_unpaid_items'] = month_unpaid_items
+
         # ── Loyers en retard (alertes urgentes) ──────────────────────────────
         # On détermine les loyers en retard dynamiquement (status='overdue' OU status='pending' avec date dépassée)
         # sans faire d'écriture en base de données pour éviter de bloquer SQLite
@@ -293,6 +357,26 @@ class RestoreDatabaseView(LoginRequiredMixin, View):
             )
         except Exception as e:
             messages.error(request, f"Erreur lors de la restauration démo : {str(e)}")
+        return redirect('dashboard')
+
+
+class CleanDemoDataView(LoginRequiredMixin, View):
+    """Supprime uniquement les données fictives (factures, paiements, dépenses, employés, maintenance, parking, notifications) tout en conservant Utilisateurs, Centres, Boutiques, Locataires et Baux."""
+    def post(self, request):
+        if not (request.user.is_staff or request.user.is_superuser):
+            messages.error(request, "Permission refusée.")
+            return redirect('dashboard')
+        try:
+            keep_employees = request.POST.get('keep_employees') == '1'
+            call_command('clean_demo_data', yes=True, keep_employees=keep_employees)
+            messages.success(
+                request,
+                "✅ Logiciel prêt pour le client ! Toutes les données fictives ont été supprimées. "
+                "Les Utilisateurs, Centres Commerciaux, Boutiques, Locataires et Baux ont été conservés "
+                "(une sauvegarde a été enregistrée automatiquement)."
+            )
+        except Exception as e:
+            messages.error(request, f"Erreur lors du nettoyage : {str(e)}")
         return redirect('dashboard')
 
 

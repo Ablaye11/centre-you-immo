@@ -84,6 +84,16 @@
                     </a>
                     {% endif %}
                     
+                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' or user.profile.role == 'secretary' %}
+                    <a href="{% url 'monthly_rent_tracker' %}?status=unpaid" class="nav-item {% if active_menu == 'rent_tracker' %}active{% endif %}">
+                        <i data-lucide="calendar-check" class="nav-icon"></i>
+                        <span>Suivi Loyers du Mois</span>
+                        {% if unpaid_month_count > 0 %}
+                        <span class="nav-badge">{{ unpaid_month_count }}</span>
+                        {% endif %}
+                    </a>
+                    {% endif %}
+
                     {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
                     <a href="{% url 'finance_overview' %}" class="nav-item {% if active_menu == 'finance' %}active{% endif %}">
                         <i data-lucide="wallet" class="nav-icon"></i>
@@ -149,6 +159,15 @@
                         <span>Administration (Django)</span>
                     </a>
                     
+                    <form action="{% url 'clean_demo_data' %}" method="post" id="cleanDemoForm" style="display: none;">
+                        {% csrf_token %}
+                        <input type="hidden" name="keep_employees" id="cleanDemoKeepEmployeesInput" value="0">
+                    </form>
+                    <a href="#" onclick="openConfirmModal('clean_demo'); return false;" class="nav-item" style="color: var(--primary-600);">
+                        <i data-lucide="sparkles" class="nav-icon"></i>
+                        <span>Prêt pour le client (Vider tests)</span>
+                    </a>
+
                     <form action="{% url 'reset_database' %}" method="post" id="resetDbForm" style="display: none;">
                         {% csrf_token %}
                     </form>
@@ -307,6 +326,42 @@
 
     {% if user.is_staff or user.is_superuser %}
     <!-- Modals de Confirmation Système -->
+    <!-- Modal : Nettoyer données fictives (Prêt pour mise en production) -->
+    <div class="modal-overlay" id="confirmCleanDemoModal" onclick="closeConfirmModal('clean_demo')">
+        <div class="modal-box" onclick="event.stopPropagation()">
+            <div class="modal-title" style="color: var(--primary-600);">
+                <div class="modal-icon-badge" style="background: rgba(16, 185, 129, 0.12); color: var(--primary-600); width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
+                    <i data-lucide="sparkles" style="width: 20px; height: 20px;"></i>
+                </div>
+                <span>Préparer le logiciel pour le client ?</span>
+            </div>
+            <div class="modal-body-content" style="margin-bottom: 20px; color: var(--text-secondary); line-height: 1.6; font-size: 0.9rem;">
+                <p style="margin-bottom: 10px; font-weight: 600; color: var(--text-primary);">✅ Sera CONSERVÉ (intact) :</p>
+                <ul style="margin: 0 0 12px 18px; color: var(--success);">
+                    <li>Tous les comptes <strong>Utilisateurs</strong></li>
+                    <li>Tous les <strong>Centres Commerciaux / Propriétés</strong>, étages et boutiques</li>
+                    <li>Tous les <strong>Locataires</strong> et leurs <strong>Baux</strong></li>
+                </ul>
+                <p style="margin-bottom: 10px; font-weight: 600; color: var(--text-primary);">🧹 Sera SUPPRIMÉ (données fictives / tests) :</p>
+                <ul style="margin: 0 0 12px 18px; color: var(--danger);">
+                    <li>Factures, paiements et dépenses de test</li>
+                    <li>Employés, maintenance, parking et notifications de test</li>
+                </ul>
+                <label style="display: flex; align-items: center; gap: 8px; margin: 12px 0; cursor: pointer; font-weight: 500; color: var(--text-primary);">
+                    <input type="checkbox" id="chkKeepEmployees" onchange="document.getElementById('cleanDemoKeepEmployeesInput').value = this.checked ? '1' : '0';" style="accent-color: var(--primary-600); width: 16px; height: 16px;">
+                    <span>Conserver aussi la liste des employés</span>
+                </label>
+                <p style="font-size: 0.82rem; background: rgba(16, 185, 129, 0.06); padding: 8px 10px; border-radius: 6px; border-left: 3px solid var(--primary-500);">
+                    💾 Une sauvegarde complète sera créée automatiquement avant l'opération.
+                </p>
+            </div>
+            <div class="form-actions" style="display: flex; justify-content: flex-end; gap: 12px;">
+                <button type="button" class="btn btn-outline" onclick="closeConfirmModal('clean_demo')">Annuler</button>
+                <button type="button" class="btn btn-primary" onclick="submitSystemForm('clean_demo')">Nettoyer et Mettre en Service</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal : Remettre à zéro -->
     <div class="modal-overlay" id="confirmResetModal" onclick="closeConfirmModal('reset')">
         <div class="modal-box" onclick="event.stopPropagation()">
@@ -441,18 +496,22 @@
         }
 
         // Quick Pay Modal helpers
-        function openPayModal(invoiceId, invoiceNum, amount) {
+        function openPayModal(invoiceId, invoiceNum, amount, customActionUrl) {
             const overlay = document.getElementById('payModal');
             if (!overlay) return;
-            document.getElementById('payModalInvoiceId').value = invoiceId;
-            document.getElementById('payModalTitle').textContent = 'Payer — ' + invoiceNum;
+            document.getElementById('payModalInvoiceId').value = invoiceId || '';
+            document.getElementById('payModalTitle').textContent = 'Encaisser — ' + invoiceNum;
             document.getElementById('payModalAmount').textContent = Number(amount).toLocaleString('fr-FR') + ' FCFA';
             
             const form = overlay.querySelector('form');
             if (form) {
-                const template = form.getAttribute('data-url-template');
-                if (template) {
-                    form.action = template.replace('0', invoiceId);
+                if (customActionUrl) {
+                    form.action = customActionUrl;
+                } else {
+                    const template = form.getAttribute('data-url-template');
+                    if (template) {
+                        form.action = template.replace('0', invoiceId);
+                    }
                 }
             }
             overlay.classList.add('open');
@@ -468,6 +527,7 @@
             if (type === 'reset') modalId = 'confirmResetModal';
             else if (type === 'restore_backup') modalId = 'confirmRestoreBackupModal';
             else if (type === 'restore_demo') modalId = 'confirmRestoreDemoModal';
+            else if (type === 'clean_demo') modalId = 'confirmCleanDemoModal';
             
             const overlay = document.getElementById(modalId);
             if (overlay) {
@@ -481,6 +541,7 @@
             if (type === 'reset') modalId = 'confirmResetModal';
             else if (type === 'restore_backup') modalId = 'confirmRestoreBackupModal';
             else if (type === 'restore_demo') modalId = 'confirmRestoreDemoModal';
+            else if (type === 'clean_demo') modalId = 'confirmCleanDemoModal';
             
             const overlay = document.getElementById(modalId);
             if (overlay) overlay.classList.remove('open');
@@ -492,6 +553,7 @@
             if (type === 'reset') formId = 'resetDbForm';
             else if (type === 'restore_backup') formId = 'restoreBackupForm';
             else if (type === 'restore_demo') formId = 'restoreDbForm';
+            else if (type === 'clean_demo') formId = 'cleanDemoForm';
             
             const form = document.getElementById(formId);
             if (form) {

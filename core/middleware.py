@@ -93,6 +93,7 @@ class RolePermissionMiddleware:
                             '/finances/factures/generer/',
                             '/finances/export/factures/',
                             '/finances/export/locataires/',
+                            '/finances/suivi-loyers/',
                         ]
                         is_allowed = False
                         for allowed_path in allowed_for_secretary:
@@ -101,7 +102,9 @@ class RolePermissionMiddleware:
                                 break
                         
                         import re
-                        if re.match(r'^/finances/factures/\d+/pdf/$', path) or re.match(r'^/finances/factures/\d+/payer/$', path):
+                        if (re.match(r'^/finances/factures/\d+/pdf/$', path) or
+                            re.match(r'^/finances/factures/\d+/payer/$', path) or
+                            re.match(r'^/finances/suivi-loyers/bail/\d+/action/$', path)):
                             is_allowed = True
                         
                         if not is_allowed:
