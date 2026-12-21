@@ -8,7 +8,12 @@
     <div>
         <p>Gérez les boutiques du centre commercial et les contrats de bail des locataires.</p>
     </div>
-    <div class="page-actions">
+    <div class="page-actions" style="display: flex; gap: var(--spacing-sm); flex-wrap: wrap;">
+        {% if request.active_mall %}
+        <a href="{% url 'mall_tenant_import' request.active_mall.pk %}" class="btn btn-outline">
+            <i data-lucide="upload"></i> Importer Locataires (Excel)
+        </a>
+        {% endif %}
         <a href="{% url 'tenant_create' %}" class="btn btn-primary">
             <i data-lucide="user-plus"></i> Nouveau Locataire
         </a>

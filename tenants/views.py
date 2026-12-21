@@ -1270,3 +1270,424 @@ class ShopImportView(LoginRequiredMixin, View):
             messages.error(request, f"Une erreur imprévue est survenue lors de l'enregistrement en base de données : {str(e)}")
             return redirect('shop_import')
 
+
+class MallTenantImportTemplateView(LoginRequiredMixin, View):
+    """Télécharge un modèle Excel (.xlsx) prêt à remplir pour importer les locataires d'un centre commercial."""
+
+    def get(self, request, pk):
+        import openpyxl
+        from django.http import HttpResponse
+        from django.utils.text import slugify
+
+        mall = get_object_or_404(Mall, pk=pk)
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Locataires"
+
+        header_fill = openpyxl.styles.PatternFill(start_color="059669", end_color="059669", fill_type="solid")
+        header_font = openpyxl.styles.Font(bold=True, color="FFFFFF", size=11)
+        header_align = openpyxl.styles.Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+        headers = [
+            "Prénom *",
+            "Nom *",
+            "Téléphone *",
+            "N° Boutique / Logement",
+            "Étage / Niveau",
+            "Loyer Mensuel (FCFA)",
+            "Caution (FCFA)",
+            "Date Début Bail (JJ/MM/AAAA)",
+            "Date Fin Bail (JJ/MM/AAAA)",
+            "Email",
+            "Raison Sociale / Activité",
+            "N° CNI / Passeport",
+            "Adresse personnelle",
+        ]
+        ws.append(headers)
+
+        for col_num in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_num)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = header_align
+        ws.row_dimensions[1].height = 30
+
+        today = timezone.now().date()
+        years = 1 if mall.property_type == 'house' else 3
+        end_default = today.replace(year=today.year + years)
+
+        ws.append([
+            "Moussa",
+            "Diop",
+            "77 123 45 67",
+            "16A" if mall.property_type != 'house' else f"MSN-{mall.id:04d}",
+            "Rez-de-chaussée",
+            250000,
+            500000,
+            today.strftime("%d/%m/%Y"),
+            end_default.strftime("%d/%m/%Y"),
+            "moussa.diop@example.com",
+            "Commerce Général",
+            "1234567890123",
+            "Keur Massar, Dakar",
+        ])
+        ws.append([
+            "Fatou",
+            "Ndiaye",
+            "78 987 65 43",
+            "17A" if mall.property_type != 'house' else f"MSN-{mall.id:04d}-2",
+            "1er Étage",
+            85000,
+            0,
+            "",
+            "",
+            "",
+            "Couture & Mode",
+            "",
+            "",
+        ])
+
+        col_widths = [18, 18, 18, 22, 18, 22, 16, 26, 26, 24, 24, 20, 25]
+        for i, width in enumerate(col_widths, 1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = width
+
+        # Deuxième onglet : Instructions
+        ws_help = wb.create_sheet(title="Instructions")
+        ws_help.append(["Guide d'importation des locataires — " + mall.name])
+        ws_help["A1"].font = openpyxl.styles.Font(bold=True, size=13, color="059669")
+        ws_help.append([])
+        instructions = [
+            ("Prénom *", "Obligatoire. Prénom du locataire."),
+            ("Nom *", "Obligatoire. Nom de famille du locataire."),
+            ("Téléphone *", "Obligatoire. Numéro de téléphone (ex: 77 123 45 67)."),
+            ("N° Boutique / Logement", "Recommandé pour créer le bail automatiquement. Si la boutique existe déjà dans ce centre, elle sera rattachée au locataire."),
+            ("Étage / Niveau", "Optionnel (par défaut : Rez-de-chaussée)."),
+            ("Loyer Mensuel (FCFA)", "Montant mensuel en chiffres (ex: 250000 ou 250.000 F). Obligatoire si un N° de boutique est renseigné."),
+            ("Caution (FCFA)", "Optionnel (par défaut : 0)."),
+            ("Date Début Bail", "Optionnel (formats JJ/MM/AAAA ou AAAA-MM-JJ). Par défaut : date du jour."),
+            ("Date Fin Bail", f"Optionnel. Par défaut : +{years} an(s) après la date de début."),
+            ("Autres colonnes", "Email, Raison sociale, CNI et Adresse sont optionnels."),
+        ]
+        for col_name, desc in instructions:
+            ws_help.append([col_name, desc])
+        ws_help.column_dimensions["A"].width = 28
+        ws_help.column_dimensions["B"].width = 75
+
+        slug = slugify(mall.name) or f"centre-{mall.id}"
+        response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        response['Content-Disposition'] = f'attachment; filename="modele_locataires_{slug}.xlsx"'
+        wb.save(response)
+        return response
+
+
+class MallTenantImportView(LoginRequiredMixin, View):
+    """Importation en masse des locataires (et de leurs baux/boutiques) pour un centre commercial spécifique."""
+
+    def get(self, request, pk):
+        mall = get_object_or_404(Mall, pk=pk)
+        return render(request, 'tenants/mall_tenant_import.html', {
+            'mall': mall,
+            'active_menu': 'malls',
+            'shops_count': mall.shops.count(),
+            'tenants_count': Tenant.objects.filter(leases__shop__mall=mall).distinct().count(),
+        })
+
+    def post(self, request, pk):
+        import io
+        import csv
+        import datetime
+        import openpyxl
+
+        mall = get_object_or_404(Mall, pk=pk)
+        overwrite = request.POST.get('overwrite') == 'true'
+        initial_invoices = request.POST.get('initial_invoices', 'none')
+        uploaded_file = request.FILES.get('file')
+
+        if not uploaded_file:
+            messages.error(request, "Veuillez sélectionner un fichier Excel (.xlsx) ou CSV.")
+            return redirect('mall_tenant_import', pk=mall.pk)
+
+        file_name = uploaded_file.name.lower()
+        rows = []
+        errors = []
+
+        try:
+            if file_name.endswith('.xlsx'):
+                wb = openpyxl.load_workbook(uploaded_file, data_only=True)
+                ws = wb['Locataires'] if 'Locataires' in wb.sheetnames else wb.active
+                for r_idx in range(2, ws.max_row + 1):
+                    row_vals = [ws.cell(row=r_idx, column=c_idx).value for c_idx in range(1, 14)]
+                    if not any(v is not None and str(v).strip() != '' for v in row_vals):
+                        continue
+                    rows.append((r_idx, row_vals))
+            elif file_name.endswith('.csv'):
+                text_file = io.TextIOWrapper(uploaded_file, encoding='utf-8-sig')
+                sample = text_file.read(2048)
+                text_file.seek(0)
+                delimiter = ';' if ';' in sample else ','
+                reader = csv.reader(text_file, delimiter=delimiter)
+                next(reader, None)
+                r_idx = 1
+                for row_vals in reader:
+                    r_idx += 1
+                    row_vals += [None] * max(0, 13 - len(row_vals))
+                    row_vals = [v if str(v).strip() != '' else None for v in row_vals[:13]]
+                    if not any(v is not None for v in row_vals):
+                        continue
+                    rows.append((r_idx, row_vals))
+            else:
+                messages.error(request, "Format non supporté. Utilisez le modèle .xlsx ou un fichier .csv.")
+                return redirect('mall_tenant_import', pk=mall.pk)
+        except Exception as e:
+            messages.error(request, f"Erreur lors de la lecture du fichier : {str(e)}")
+            return redirect('mall_tenant_import', pk=mall.pk)
+
+        if not rows:
+            messages.warning(request, "Le fichier ne contient aucune ligne de locataire à importer.")
+            return redirect('mall_tenant_import', pk=mall.pk)
+
+        def clean_amount(val):
+            if val is None or str(val).strip() == '':
+                return None
+            val_str = str(val).replace(' ', '').replace('\xa0', '').replace('FCFA', '').replace('fcfa', '').replace('F', '').replace('f', '').strip()
+            digits = "".join(c for c in val_str if c.isdigit())
+            return int(digits) if digits else 0
+
+        def parse_date_val(val):
+            if isinstance(val, datetime.datetime):
+                return val.date()
+            if isinstance(val, datetime.date):
+                return val
+            if not val:
+                return None
+            val_str = str(val).strip()
+            from django.utils.dateparse import parse_date
+            d = parse_date(val_str)
+            if d:
+                return d
+            for fmt in ('%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d', '%d/%m/%y', '%d-%m-%y'):
+                try:
+                    return datetime.datetime.strptime(val_str, fmt).date()
+                except ValueError:
+                    continue
+            return None
+
+        today = timezone.now().date()
+        default_years = 1 if mall.property_type == 'house' else 3
+        seen_shops_in_file = set()
+
+        for r_idx, row in rows:
+            first_name = str(row[0]).strip() if row[0] is not None else ''
+            last_name = str(row[1]).strip() if row[1] is not None else ''
+            phone = str(row[2]).strip() if row[2] is not None else ''
+            shop_number = str(row[3]).strip() if row[3] is not None else ''
+            rent_raw = row[5]
+            deposit_raw = row[6]
+            start_raw = row[7]
+            end_raw = row[8]
+
+            if not first_name:
+                errors.append((r_idx, "Prénom", row[0], "Le prénom du locataire est obligatoire."))
+            if not last_name:
+                errors.append((r_idx, "Nom", row[1], "Le nom du locataire est obligatoire."))
+            if not phone:
+                errors.append((r_idx, "Téléphone", row[2], "Le numéro de téléphone est obligatoire."))
+
+            if shop_number:
+                if shop_number in seen_shops_in_file:
+                    errors.append((r_idx, "N° Boutique / Logement", shop_number, f"Le numéro '{shop_number}' apparaît en double dans le fichier."))
+                else:
+                    seen_shops_in_file.add(shop_number)
+
+                existing_shop = Shop.objects.filter(shop_number=shop_number).first()
+                if existing_shop:
+                    if existing_shop.mall_id != mall.id:
+                        errors.append((
+                            r_idx,
+                            "N° Boutique / Logement",
+                            shop_number,
+                            f"Le numéro '{shop_number}' appartient déjà à un autre centre ({existing_shop.mall.name})."
+                        ))
+                    elif existing_shop.leases.filter(status='active').exists() and not overwrite:
+                        errors.append((
+                            r_idx,
+                            "N° Boutique / Logement",
+                            shop_number,
+                            "Cet emplacement a déjà un bail actif (cochez 'Mettre à jour si déjà occupé' pour le remplacer)."
+                        ))
+
+                rent_val = clean_amount(rent_raw)
+                if rent_val is None or rent_val <= 0:
+                    errors.append((r_idx, "Loyer Mensuel", rent_raw, "Le loyer mensuel doit être un montant positif lorsque la boutique est renseignée."))
+
+            if deposit_raw is not None and str(deposit_raw).strip() != '':
+                dep_val = clean_amount(deposit_raw)
+                if dep_val is None or dep_val < 0:
+                    errors.append((r_idx, "Caution", deposit_raw, "Montant de caution invalide."))
+
+            start_dt = parse_date_val(start_raw) if start_raw else today
+            if start_raw and not start_dt:
+                errors.append((r_idx, "Date Début Bail", start_raw, "Format invalide (utilisez JJ/MM/AAAA ou AAAA-MM-JJ)."))
+            end_dt = parse_date_val(end_raw) if end_raw else (start_dt.replace(year=start_dt.year + default_years) if start_dt else None)
+            if end_raw and not end_dt:
+                errors.append((r_idx, "Date Fin Bail", end_raw, "Format invalide (utilisez JJ/MM/AAAA ou AAAA-MM-JJ)."))
+            if start_dt and end_dt and end_dt <= start_dt:
+                errors.append((r_idx, "Dates Bail", f"{start_raw} -> {end_raw}", "La date de fin doit être postérieure à la date de début."))
+
+        if errors:
+            return render(request, 'tenants/mall_tenant_import.html', {
+                'mall': mall,
+                'errors': errors,
+                'active_menu': 'malls',
+                'shops_count': mall.shops.count(),
+                'tenants_count': Tenant.objects.filter(leases__shop__mall=mall).distinct().count(),
+            })
+
+        created_tenants = 0
+        reused_tenants = 0
+        created_shops = 0
+        created_leases = 0
+
+        try:
+            with transaction.atomic():
+                for r_idx, row in rows:
+                    first_name = str(row[0]).strip()
+                    last_name = str(row[1]).strip()
+                    phone = str(row[2]).strip()
+                    shop_number = str(row[3]).strip() if row[3] is not None else ''
+                    floor_name = str(row[4]).strip() if row[4] is not None and str(row[4]).strip() else 'Rez-de-chaussée'
+                    rent_val = clean_amount(row[5]) or 0
+                    deposit_val = clean_amount(row[6]) or 0
+                    start_dt = parse_date_val(row[7]) if row[7] else today
+                    end_dt = parse_date_val(row[8]) if row[8] else start_dt.replace(year=start_dt.year + default_years)
+                    email = str(row[9]).strip() if row[9] is not None else ''
+                    company_name = str(row[10]).strip() if row[10] is not None else ''
+                    id_number = str(row[11]).strip() if row[11] is not None else ''
+                    address = str(row[12]).strip() if row[12] is not None else ''
+
+                    # 1. Locataire (réutilisation uniquement si même nom + prénom + téléphone)
+                    tenant_obj = Tenant.objects.filter(
+                        first_name__iexact=first_name,
+                        last_name__iexact=last_name,
+                        phone=phone,
+                    ).first()
+                    if not tenant_obj:
+                        tenant_obj = Tenant.objects.create(
+                            first_name=first_name,
+                            last_name=last_name,
+                            phone=phone,
+                            email=email,
+                            company_name=company_name,
+                            id_number=id_number,
+                            address=address,
+                        )
+                        created_tenants += 1
+                    else:
+                        reused_tenants += 1
+                        updated_fields = []
+                        if email and not tenant_obj.email:
+                            tenant_obj.email = email
+                            updated_fields.append('email')
+                        if company_name and not tenant_obj.company_name:
+                            tenant_obj.company_name = company_name
+                            updated_fields.append('company_name')
+                        if id_number and not tenant_obj.id_number:
+                            tenant_obj.id_number = id_number
+                            updated_fields.append('id_number')
+                        if address and not tenant_obj.address:
+                            tenant_obj.address = address
+                            updated_fields.append('address')
+                        if updated_fields:
+                            tenant_obj.save(update_fields=updated_fields)
+
+                    # 2. Boutique + Bail si N° boutique fourni (ou unité par défaut pour maison si loyer > 0)
+                    target_shop_num = shop_number
+                    if not target_shop_num and mall.property_type == 'house' and rent_val > 0:
+                        existing_house_shop = mall.shops.first()
+                        if existing_house_shop:
+                            target_shop_num = existing_house_shop.shop_number
+
+                    if target_shop_num:
+                        floor_obj, _ = Floor.objects.get_or_create(
+                            mall=mall,
+                            name=floor_name,
+                            defaults={'level': 0},
+                        )
+                        shop_obj = Shop.objects.filter(shop_number=target_shop_num, mall=mall).first()
+                        if not shop_obj:
+                            shop_label = f"Logement {target_shop_num}" if mall.property_type == 'house' else f"Boutique {target_shop_num}"
+                            shop_obj = Shop.objects.create(
+                                mall=mall,
+                                name=company_name or shop_label,
+                                shop_number=target_shop_num,
+                                category='other',
+                                floor=floor_obj,
+                                surface=0,
+                                status='occupied',
+                            )
+                            created_shops += 1
+                        else:
+                            shop_obj.status = 'occupied'
+                            if not shop_obj.floor:
+                                shop_obj.floor = floor_obj
+                            shop_obj.save(update_fields=['status', 'floor'])
+
+                        # Résilier l'ancien bail actif uniquement si overwrite demandé
+                        if overwrite:
+                            Lease.objects.filter(shop=shop_obj, status='active').update(status='terminated')
+
+                        Lease.objects.create(
+                            shop=shop_obj,
+                            tenant=tenant_obj,
+                            start_date=start_dt,
+                            end_date=end_dt,
+                            monthly_rent=rent_val,
+                            deposit=deposit_val,
+                            status='active',
+                        )
+                        created_leases += 1
+
+                        if initial_invoices != 'none':
+                            is_paid = initial_invoices == 'paid'
+
+                            def _make_inv(inv_type, amount, desc):
+                                inv = Invoice.objects.create(
+                                    invoice_number=_generate_invoice_number(),
+                                    tenant=tenant_obj,
+                                    shop=shop_obj,
+                                    invoice_type=inv_type,
+                                    amount=amount,
+                                    issue_date=today,
+                                    due_date=today,
+                                    status='paid' if is_paid else 'pending',
+                                    paid_date=today if is_paid else None,
+                                    description=desc,
+                                )
+                                if is_paid:
+                                    Payment.objects.create(
+                                        invoice=inv,
+                                        amount=amount,
+                                        payment_date=today,
+                                        method='cash',
+                                        notes=f"Paiement initial enregistré lors de l'import ({mall.name})",
+                                    )
+
+                            if deposit_val > 0:
+                                _make_inv('charges', deposit_val, f"Caution - Bail {shop_obj.shop_number}")
+                            if rent_val > 0:
+                                _make_inv('rent', rent_val, f"Premier loyer - {start_dt.strftime('%B %Y')}")
+
+            # Basculer automatiquement sur ce centre commercial pour voir le résultat
+            request.session['active_mall_id'] = mall.id
+            messages.success(
+                request,
+                f"✅ Import réussi dans {mall.name} : {created_tenants} locataire(s) créé(s)"
+                + (f", {reused_tenants} existant(s) mis à jour" if reused_tenants else "")
+                + f", {created_shops} boutique(s) créée(s) et {created_leases} bail(x) actif(s)."
+            )
+            return redirect('tenant_list')
+        except Exception as e:
+            messages.error(request, f"Erreur lors de l'enregistrement : {str(e)}")
+            return redirect('mall_tenant_import', pk=mall.pk)
+

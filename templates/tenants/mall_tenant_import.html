@@ -1,0 +1,175 @@
+{% extends 'base.html' %}
+
+{% block title %}Importer Locataires — {{ mall.name }}{% endblock %}
+{% block page_title %}Importer des Locataires — {{ mall.name }}{% endblock %}
+
+{% block content %}
+<div class="animate-in" style="max-width: 920px; margin: 0 auto;">
+    <div class="page-header mb-3">
+        <div>
+            <a href="{% url 'mall_list' %}" class="btn btn-outline btn-sm mb-2">
+                <i data-lucide="arrow-left"></i> Retour aux Propriétés
+            </a>
+            <h2 style="margin-top: 6px;">Importation de Locataires — {{ mall.name }}</h2>
+            <p class="text-muted">
+                Type : <strong>{{ mall.get_property_type_display }}</strong> &bull;
+                Actuellement : <strong>{{ tenants_count }} locataire(s)</strong> et <strong>{{ shops_count }} emplacement(s)</strong>
+            </p>
+        </div>
+    </div>
+
+    <!-- Étape 1 : Télécharger le modèle -->
+    <div class="card mb-3" style="border-left: 4px solid var(--primary-600);">
+        <div class="card-body" style="padding: 24px;">
+            <div style="display: flex; gap: 16px; align-items: flex-start;">
+                <div style="background: rgba(16, 185, 129, 0.12); color: var(--primary-600); width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                    <i data-lucide="file-spreadsheet" style="width: 22px; height: 22px;"></i>
+                </div>
+                <div style="flex: 1;">
+                    <h4 style="margin: 0 0 8px; font-weight: 700; font-size: 1.05rem;">Étape 1 : Téléchargez et remplissez le modèle</h4>
+                    <p style="margin: 0 0 14px; font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6;">
+                        Téléchargez le fichier Excel officiel pour <strong>{{ mall.name }}</strong>, remplissez la liste de vos locataires (Prénom, Nom, Téléphone, N° Boutique/Logement, Loyer Mensuel, etc.), puis importez le fichier ci-dessous.<br>
+                        <small class="text-muted">Si la boutique n'existe pas encore dans ce centre, elle sera créée automatiquement avec son bail actif.</small>
+                    </p>
+                    <a href="{% url 'mall_tenant_import_template' mall.pk %}" class="btn btn-primary" style="display: inline-flex; align-items: center; gap: 8px;">
+                        <i data-lucide="download" style="width: 16px; height: 16px;"></i> Télécharger le modèle Excel (.xlsx)
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Erreurs de validation -->
+    {% if errors %}
+    <div class="card mb-3" style="border-left: 4px solid var(--danger);">
+        <div class="card-header" style="background: rgba(239, 68, 68, 0.05); border-bottom: 1px solid rgba(239, 68, 68, 0.12);">
+            <h3 class="card-title" style="color: var(--danger); display: flex; align-items: center; gap: 8px;">
+                <i data-lucide="alert-triangle"></i> Erreurs détectées dans le fichier ({{ errors|length }})
+            </h3>
+        </div>
+        <div class="card-body" style="padding: 0;">
+            <div style="max-height: 320px; overflow-y: auto;">
+                <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem; text-align: left;">
+                    <thead>
+                        <tr style="border-bottom: 1.5px solid var(--border-color);">
+                            <th style="padding: 10px 16px; width: 90px;">Ligne</th>
+                            <th style="padding: 10px 16px; width: 180px;">Colonne</th>
+                            <th style="padding: 10px 16px; width: 180px;">Valeur</th>
+                            <th style="padding: 10px 16px;">Problème</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row_idx, field, value, msg in errors %}
+                        <tr style="border-bottom: 1px solid var(--border-color);">
+                            <td style="padding: 10px 16px; font-weight: 700;">Ligne {{ row_idx }}</td>
+                            <td style="padding: 10px 16px; font-weight: 600;">{{ field }}</td>
+                            <td style="padding: 10px 16px; font-family: monospace;">{{ value|default:"[Vide]" }}</td>
+                            <td style="padding: 10px 16px; color: var(--danger);">{{ msg }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="card-footer" style="padding: 12px 24px; font-size: 0.82rem; color: var(--text-muted);">
+            ⚠️ Aucune ligne n'a été importée. Corrigez les lignes ci-dessus et relancez l'importation.
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Étape 2 : Formulaire d'import -->
+    <div class="card">
+        <div class="card-header">
+            <h3 class="card-title">Étape 2 : Importer le fichier rempli dans « {{ mall.name }} »</h3>
+        </div>
+        <div class="card-body" style="padding: 24px;">
+            <form method="post" enctype="multipart/form-data" id="mallImportForm">
+                {% csrf_token %}
+
+                <div class="form-row mb-3" style="display: flex; gap: 24px; flex-wrap: wrap;">
+                    <div class="form-group" style="flex: 1; min-width: 260px;">
+                        <label class="form-label" style="font-weight: 600;">Factures initiales à l'importation</label>
+                        <select name="initial_invoices" class="form-control">
+                            <option value="none" selected>Ne pas générer (Reprise de locataires existants)</option>
+                            <option value="pending">Générer le 1er mois en attente de paiement</option>
+                            <option value="paid">Générer et marquer comme déjà payées (Espèces)</option>
+                        </select>
+                        <small class="text-muted" style="display: block; margin-top: 4px; font-size: 0.76rem;">
+                            Choisissez « Ne pas générer » si ces locataires sont déjà installés et que vous commencerez la facturation au prochain mois.
+                        </small>
+                    </div>
+
+                    <div class="form-group" style="flex: 1; min-width: 260px; display: flex; align-items: center; padding-top: 22px;">
+                        <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.88rem; font-weight: 500;">
+                            <input type="checkbox" name="overwrite" value="true" style="width: 18px; height: 18px; accent-color: var(--primary-600);">
+                            <span>Remplacer le bail actif si l'emplacement est déjà occupé</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Zone de dépôt -->
+                <div class="upload-drop-zone" id="dropZone" style="border: 2px dashed var(--border-color); border-radius: var(--radius-md); padding: 38px; text-align: center; cursor: pointer; margin-bottom: 24px; position: relative;">
+                    <input type="file" name="file" id="fileInput" accept=".xlsx,.csv" required style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; z-index: 10;">
+                    <div id="uploadPrompt">
+                        <div style="background: rgba(16, 185, 129, 0.08); width: 58px; height: 58px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 14px;">
+                            <i data-lucide="upload-cloud" style="width: 28px; height: 28px; color: var(--primary-600);"></i>
+                        </div>
+                        <h5 style="margin: 0 0 4px; font-weight: 700; font-size: 1rem;">Cliquez ou glissez-déposez votre fichier Excel / CSV ici</h5>
+                        <p class="text-muted" style="margin: 0; font-size: 0.82rem;">Formats acceptés : .xlsx (recommandé) ou .csv</p>
+                    </div>
+                    <div id="fileDetails" style="display: none;">
+                        <div style="background: rgba(16, 185, 129, 0.12); color: var(--success); width: 58px; height: 58px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 14px;">
+                            <i data-lucide="file-check" style="width: 28px; height: 28px;"></i>
+                        </div>
+                        <h5 style="margin: 0 0 4px; font-weight: 700; font-size: 1rem; color: var(--success);" id="fileName"></h5>
+                        <p class="text-muted" style="margin: 0; font-size: 0.8rem;" id="fileSize"></p>
+                    </div>
+                </div>
+
+                <div class="form-actions" style="display: flex; gap: 12px; justify-content: flex-end;">
+                    <a href="{% url 'mall_list' %}" class="btn btn-outline">Annuler</a>
+                    <button type="submit" class="btn btn-primary" id="submitBtn">
+                        <i data-lucide="upload"></i> Importer les locataires dans {{ mall.name }}
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const fileInput = document.getElementById('fileInput');
+    const uploadPrompt = document.getElementById('uploadPrompt');
+    const fileDetails = document.getElementById('fileDetails');
+    const fileName = document.getElementById('fileName');
+    const fileSize = document.getElementById('fileSize');
+    const form = document.getElementById('mallImportForm');
+    const submitBtn = document.getElementById('submitBtn');
+
+    if (fileInput) {
+        fileInput.addEventListener('change', function() {
+            if (this.files && this.files.length > 0) {
+                const file = this.files[0];
+                fileName.textContent = file.name;
+                fileSize.textContent = (file.size / 1024).toFixed(1) + ' KB';
+                uploadPrompt.style.display = 'none';
+                fileDetails.style.display = 'block';
+            } else {
+                uploadPrompt.style.display = 'block';
+                fileDetails.style.display = 'none';
+            }
+        });
+    }
+
+    if (form && submitBtn) {
+        form.addEventListener('submit', function() {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = 'Importation en cours...';
+        });
+    }
+});
+</script>
+{% endblock %}

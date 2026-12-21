@@ -8,7 +8,7 @@ from django.core.management import call_command
 from tenants.models import Shop, Lease, Tenant, Floor, Mall
 from maintenance.models import MaintenanceRequest
 from parking.models import ParkingSpace, ParkingSubscription
-from finance.models import Invoice, Expense
+from finance.models import Invoice, Expense, Payment
 from employees.models import Employee, Department
 from django.db.models import Sum, Q, Count
 from django.db.models.functions import TruncMonth
@@ -256,6 +256,8 @@ class ResetDatabaseView(LoginRequiredMixin, View):
             return redirect('dashboard')
         try:
             # ── 1. Sauvegarde automatique avant effacement ────────────────
+            # Ne pas écraser la sauvegarde principale si la base est déjà vide
+            has_core_data = Tenant.objects.exists() or Mall.objects.exists()
             buf = io.StringIO()
             call_command(
                 'dumpdata',
@@ -267,10 +269,20 @@ class ResetDatabaseView(LoginRequiredMixin, View):
                 '--indent=2',
                 stdout=buf,
             )
-            with open(BACKUP_FILE_PATH, 'w', encoding='utf-8') as f:
+            base_dir = os.path.dirname(BACKUP_FILE_PATH)
+            ts = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+            ts_backup = os.path.join(base_dir, f'data_backup_reset_{ts}.json')
+            with open(ts_backup, 'w', encoding='utf-8') as f:
                 f.write(buf.getvalue())
+            if has_core_data or not os.path.exists(BACKUP_FILE_PATH):
+                with open(BACKUP_FILE_PATH, 'w', encoding='utf-8') as f:
+                    f.write(buf.getvalue())
 
             # ── 2. Effacement des données opérationnelles ─────────────────
+            from core.models import Notification
+            Payment.objects.all().delete()
+            Invoice.objects.all().delete()
+            Expense.objects.all().delete()
             Lease.objects.all().delete()
             Tenant.objects.all().delete()
             Shop.objects.all().delete()
@@ -279,10 +291,9 @@ class ResetDatabaseView(LoginRequiredMixin, View):
             Employee.objects.all().delete()
             Department.objects.all().delete()
             MaintenanceRequest.objects.all().delete()
-            Expense.objects.all().delete()
-            Invoice.objects.all().delete()
             ParkingSubscription.objects.all().delete()
             ParkingSpace.objects.all().delete()
+            Notification.objects.all().delete()
 
             # Supprimer tous les autres utilisateurs sauf l'utilisateur actuel
             User = request.user.__class__
@@ -299,44 +310,88 @@ class ResetDatabaseView(LoginRequiredMixin, View):
 
 
 class RestoreBackupView(LoginRequiredMixin, View):
-    """Recharge la dernière sauvegarde créée avant une remise à zéro."""
+    """Recharge la dernière sauvegarde valide (data_backup_latest.json, data_backup_prod_*.json ou data_backup.json)."""
     def post(self, request):
         if not (request.user.is_staff or request.user.is_superuser):
             messages.error(request, "Permission refusée.")
             return redirect('dashboard')
 
-        if not os.path.exists(BACKUP_FILE_PATH):
+        import glob
+        base_dir = os.path.dirname(BACKUP_FILE_PATH)
+        candidates = []
+        latest_path = os.path.join(base_dir, 'data_backup_latest.json')
+        for p in [latest_path] + sorted(glob.glob(os.path.join(base_dir, 'data_backup_prod_*.json')), reverse=True) + [BACKUP_FILE_PATH]:
+            if os.path.exists(p) and p not in candidates:
+                candidates.append(p)
+
+        # Choisir en priorité une sauvegarde contenant des locataires
+        target_backup = None
+        for p in candidates:
+            try:
+                with open(p, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                if any(item.get('model') == 'tenants.tenant' for item in data):
+                    target_backup = p
+                    break
+            except Exception:
+                continue
+
+        if not target_backup:
+            target_backup = next((p for p in candidates if os.path.exists(p)), None)
+
+        if not target_backup:
             messages.error(
                 request,
                 "❌ Aucune sauvegarde disponible. La sauvegarde est créée automatiquement "
-                "lors d'une remise à zéro."
+                "lors d'une remise à zéro ou d'un nettoyage."
             )
             return redirect('dashboard')
 
         try:
-            # Vider d'abord les données actuelles pour éviter les conflits de clés
-            Lease.objects.all().delete()
-            Tenant.objects.all().delete()
-            Shop.objects.all().delete()
-            Floor.objects.all().delete()
-            Mall.objects.all().delete()
-            Employee.objects.all().delete()
-            Department.objects.all().delete()
-            MaintenanceRequest.objects.all().delete()
-            Expense.objects.all().delete()
-            Invoice.objects.all().delete()
-            ParkingSubscription.objects.all().delete()
-            ParkingSpace.objects.all().delete()
+            from django.contrib.auth import login as auth_login
             from django.contrib.auth.models import User as AuthUser
-            AuthUser.objects.exclude(pk=request.user.pk).delete()
+            from django.contrib.sessions.models import Session
+            from core.models import Notification, UserProfile
 
-            # Recharger la sauvegarde
-            call_command('loaddata', BACKUP_FILE_PATH, verbosity=0)
+            current_username = request.user.username
 
+            with transaction.atomic():
+                # Vider toutes les tables concernées pour éviter tout conflit de clé primaire/unique
+                Payment.objects.all().delete()
+                Invoice.objects.all().delete()
+                Expense.objects.all().delete()
+                Lease.objects.all().delete()
+                Tenant.objects.all().delete()
+                Shop.objects.all().delete()
+                Floor.objects.all().delete()
+                Mall.objects.all().delete()
+                Employee.objects.all().delete()
+                Department.objects.all().delete()
+                MaintenanceRequest.objects.all().delete()
+                ParkingSubscription.objects.all().delete()
+                ParkingSpace.objects.all().delete()
+                Notification.objects.all().delete()
+                UserProfile.objects.all().delete()
+                Session.objects.all().delete()
+                AuthUser.objects.all().delete()
+
+                # Recharger la sauvegarde
+                call_command('loaddata', target_backup, verbosity=0)
+
+            # Reconnecter l'utilisateur courant si son compte existe dans la sauvegarde
+            restored_user = (
+                AuthUser.objects.filter(username=current_username).first()
+                or AuthUser.objects.filter(is_superuser=True).first()
+                or AuthUser.objects.first()
+            )
+            if restored_user:
+                auth_login(request, restored_user, backend='django.contrib.auth.backends.ModelBackend')
+
+            tenants_count = Tenant.objects.count()
+            malls_count = Mall.objects.count()
             messages.success(
                 request,
-                "✅ Vos données ont été restaurées avec succès ! "
-                "Reconnectez-vous si votre compte a été réinitialisé."
+                f"✅ Vos données ont été restaurées avec succès ({malls_count} propriété(s), {tenants_count} locataire(s)) !"
             )
         except Exception as e:
             messages.error(request, f"Erreur lors de la restauration : {str(e)}")

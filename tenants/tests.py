@@ -107,3 +107,80 @@ class ShopImportTests(TestCase):
         self.assertEqual(Tenant.objects.count(), 0)
         self.assertEqual(Lease.objects.count(), 0)
 
+
+class MallTenantImportTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_superuser(username='admin', password='password123')
+        self.client.force_login(self.user)
+        self.mall = Mall.objects.create(name="CENTRE SOUHAIBOU", address="Dakar")
+        self.other_mall = Mall.objects.create(name="CENTRE CIF", address="Dakar")
+        Shop.objects.create(
+            mall=self.other_mall, name="Shop X1", shop_number="X1",
+            category="other", surface=10, status="available"
+        )
+
+    def test_mall_tenant_template_download(self):
+        resp = self.client.get(reverse('mall_tenant_import_template', args=[self.mall.pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('modele_locataires_centre-souhaibou.xlsx', resp['Content-Disposition'])
+
+    def test_mall_tenant_xlsx_import_success(self):
+        import openpyxl
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Locataires"
+        ws.append([
+            "Prénom *", "Nom *", "Téléphone *", "N° Boutique / Logement",
+            "Étage / Niveau", "Loyer Mensuel (FCFA)", "Caution (FCFA)",
+            "Date Début Bail (JJ/MM/AAAA)", "Date Fin Bail (JJ/MM/AAAA)",
+            "Email", "Raison Sociale / Activité", "N° CNI / Passeport", "Adresse personnelle"
+        ])
+        ws.append([
+            "Ousmane", "Dieng", "77 779 85 89", "16A",
+            "", "250.000 F", "500000",
+            "01/01/2026", "31/12/2028",
+            "", "Commerce", "", "Keur Massar"
+        ])
+        ws.append([
+            "Khadim", "Gueye", "77 276 50 76", "17A",
+            "1er Étage", "250000", "",
+            "", "", "", "", "", ""
+        ])
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        xlsx_file = SimpleUploadedFile(
+            "locataires.xlsx",
+            buf.read(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+        resp = self.client.post(
+            reverse('mall_tenant_import', args=[self.mall.pk]),
+            {'file': xlsx_file, 'initial_invoices': 'none'}
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(Tenant.objects.count(), 2)
+        self.assertEqual(Shop.objects.filter(mall=self.mall, status='occupied').count(), 2)
+        self.assertEqual(Lease.objects.filter(shop__mall=self.mall, status='active').count(), 2)
+        shop_16a = Shop.objects.get(shop_number="16A")
+        self.assertEqual(shop_16a.floor.name, "Rez-de-chaussée")
+        self.assertEqual(shop_16a.leases.first().monthly_rent, 250000)
+
+    def test_mall_tenant_import_rejects_other_mall_shop(self):
+        csv_data = (
+            "Prénom *;Nom *;Téléphone *;N° Boutique / Logement;Étage / Niveau;Loyer Mensuel (FCFA)\n"
+            "Babacar;Dia;776306227;X1;RDC;85000\n"
+        )
+        csv_file = SimpleUploadedFile("bad.csv", csv_data.encode('utf-8-sig'), content_type="text/csv")
+        resp = self.client.post(
+            reverse('mall_tenant_import', args=[self.mall.pk]),
+            {'file': csv_file, 'initial_invoices': 'none'}
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('errors', resp.context)
+        self.assertEqual(Tenant.objects.count(), 0)
+
+

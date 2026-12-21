@@ -28,4 +28,6 @@ urlpatterns = [
     path('centres/<int:pk>/modifier/', views.MallUpdateView.as_view(), name='mall_update'),
     path('centres/<int:pk>/supprimer/', views.MallDeleteView.as_view(), name='mall_delete'),
     path('centres/<int:pk>/registre/', views.MallRegisterPrintView.as_view(), name='mall_register_print'),
+    path('centres/<int:pk>/importer-locataires/', views.MallTenantImportView.as_view(), name='mall_tenant_import'),
+    path('centres/<int:pk>/importer-locataires/modele/', views.MallTenantImportTemplateView.as_view(), name='mall_tenant_import_template'),
 ]

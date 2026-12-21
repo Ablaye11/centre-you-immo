@@ -85,3 +85,19 @@ class CustomMenuPermissionsTests(TestCase):
         profile = UserProfile.objects.create(user=usr, role='accountant')
         self.assertFalse(profile.has_custom_menus)
         self.assertEqual(set(profile.get_allowed_menus()), set(ROLE_DEFAULT_MENUS['accountant']))
+
+
+class RestoreBackupTests(TestCase):
+    def test_restore_backup_loads_data_without_user_conflict(self):
+        # Create a conflicting local admin user with a different PK than data_backup.json (pk=5)
+        local_admin = User.objects.create_superuser('admin', 'local@test.com', 'pass1234')
+        UserProfile.objects.create(user=local_admin, role='admin')
+
+        client = Client()
+        client.force_login(local_admin)
+        resp = client.post(reverse('restore_backup'))
+        self.assertEqual(resp.status_code, 302)
+
+        from tenants.models import Mall, Tenant
+        self.assertGreater(Tenant.objects.count(), 0)
+        self.assertGreater(Mall.objects.count(), 0)

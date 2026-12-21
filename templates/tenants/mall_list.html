@@ -85,6 +85,9 @@
                 </button>
             </form>
             {% endif %}
+            <a href="{% url 'mall_tenant_import' mall.pk %}" class="btn btn-primary btn-sm" title="Importer une liste de locataires dans ce centre">
+                <i data-lucide="upload"></i> Importer Locataires
+            </a>
             <a href="{% url 'mall_register_print' mall.pk %}" class="btn btn-outline btn-sm" title="Imprimer le registre des locataires">
                 <i data-lucide="printer"></i> Registre
             </a>

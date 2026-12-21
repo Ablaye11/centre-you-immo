@@ -109,7 +109,8 @@ class Command(BaseCommand):
         if not no_backup:
             timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
             backup_path = os.path.join(settings.BASE_DIR, f'data_backup_prod_{timestamp}.json')
-            latest_backup_path = os.path.join(settings.BASE_DIR, 'data_backup.json')
+            latest_backup_path = os.path.join(settings.BASE_DIR, 'data_backup_latest.json')
+            default_backup_path = os.path.join(settings.BASE_DIR, 'data_backup.json')
             self.stdout.write(f"\nCréation de la sauvegarde de sécurité : {backup_path} ...")
             with open(backup_path, 'w', encoding='utf-8') as f:
                 call_command(
@@ -122,8 +123,14 @@ class Command(BaseCommand):
                     '--indent=2',
                     stdout=f,
                 )
-            with open(backup_path, 'r', encoding='utf-8') as src, open(latest_backup_path, 'w', encoding='utf-8') as dst:
-                dst.write(src.read())
+            with open(backup_path, 'r', encoding='utf-8') as src:
+                backup_content = src.read()
+            with open(latest_backup_path, 'w', encoding='utf-8') as dst:
+                dst.write(backup_content)
+            # Ne pas écraser data_backup.json s'il contient déjà des données et que la base actuelle est vide
+            if not os.path.exists(default_backup_path) or Tenant.objects.exists():
+                with open(default_backup_path, 'w', encoding='utf-8') as dst:
+                    dst.write(backup_content)
 
         with transaction.atomic():
             for label, qs in to_delete:

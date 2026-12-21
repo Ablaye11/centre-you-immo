@@ -137,6 +137,10 @@ class RolePermissionMiddleware:
                     if 'malls' not in allowed and 'tenants' not in allowed and 'rent_tracker' not in allowed:
                         denied = True
                         msg = "Vous n'avez pas l'autorisation d'imprimer le registre des locataires."
+                elif re.match(r'^/locataires/centres/\d+/importer-locataires(/modele)?/$', path):
+                    if 'malls' not in allowed and 'tenants' not in allowed:
+                        denied = True
+                        msg = "Vous n'avez pas l'autorisation d'importer des locataires dans ce centre."
                 elif path.startswith('/locataires/centres/') and 'malls' not in allowed:
                     denied = True
                     msg = "Vous n'avez pas l'autorisation d'accéder à la Gestion des Propriétés."
