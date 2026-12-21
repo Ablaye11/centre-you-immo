@@ -17,7 +17,7 @@
 
 <div class="stats-grid">
     <!-- Stat 1: Revenues -->
-    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
+    {% if user_menus.finance or user_menus.reports %}
     <div class="stat-card blue animate-in">
         <div class="stat-icon blue">
             <i data-lucide="wallet"></i>
@@ -67,7 +67,7 @@
     </div>
 
     <!-- Stat 5: Masse Salariale -->
-    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
+    {% if user_menus.finance or user_menus.employees %}
     <div class="stat-card red animate-in">
         <div class="stat-icon red">
             <i data-lucide="contact"></i>
@@ -81,7 +81,7 @@
     {% endif %}
 </div>
 
-{% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
+{% if user_menus.finance %}
 <div class="monthly-action-banner card animate-in mb-3">
     <div class="banner-content" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--spacing-md);">
         <div class="banner-info">
@@ -119,7 +119,7 @@
 </div>
 {% endif %}
 
-{% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' or user.profile.role == 'secretary' %}
+{% if user_menus.rent_tracker or user_menus.finance or user_menus.invoices_salaries %}
 {% if month_total_leases > 0 %}
 <div class="card animate-in mb-3" style="border-left: 4px solid {% if month_unpaid_count > 0 %}var(--warning){% else %}var(--success){% endif %};">
     <div class="card-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--spacing-sm);">
@@ -196,7 +196,7 @@
 {% endif %}
 {% endif %}
 
-{% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
+{% if user_menus.finance or user_menus.rent_tracker or user_menus.invoices_salaries %}
 {% if total_overdue_count > 0 %}
 <div class="alert-overdue-card card animate-in mb-3" style="border-left: 4px solid var(--danger); background: rgba(239, 68, 68, 0.03);">
     <div class="alert-overdue-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--spacing-sm); margin-bottom: var(--spacing-md);">
@@ -228,7 +228,7 @@
                     <td><span class="badge badge-danger" style="background: var(--danger-bg); color: var(--danger); padding: 2px 8px; border-radius: var(--radius-sm); font-weight: 600;">{{ inv.due_date }}</span></td>
                     <td>
                         <div style="display: flex; gap: 8px;">
-                            {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
+                            {% if user_menus.finance or user_menus.rent_tracker or user_menus.invoices_salaries %}
                             <button type="button" class="btn btn-outline btn-sm btn-icon" onclick="openPayModal('{{ inv.pk }}', '{{ inv.invoice_number }}', '{{ inv.amount }}')" title="Payer" style="color: var(--success); border-color: rgba(16, 185, 129, 0.2);">
                                 <i data-lucide="check"></i>
                             </button>
@@ -286,7 +286,7 @@
 
 <div class="grid-2 mb-3">
     <!-- Financial Chart -->
-    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
+    {% if user_menus.finance or user_menus.reports %}
     <div class="card animate-in">
         <div class="card-header">
             <h3 class="card-title">Aperçu Financier (Revenus vs Dépenses)</h3>
@@ -385,7 +385,7 @@
     </div>
 
     <!-- Recent Payments/Invoices -->
-    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
+    {% if user_menus.finance or user_menus.invoices_salaries %}
     <div class="card animate-in">
         <div class="card-header">
             <h3 class="card-title">Dernières Factures</h3>

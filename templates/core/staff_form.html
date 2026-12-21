@@ -114,6 +114,46 @@
             {% if form.is_active.errors %}<div class="form-error">{{ form.is_active.errors.0 }}</div>{% endif %}
         </div>
 
+        <!-- Permissions granulaires par menus -->
+        <div style="margin-top: 16px; padding: 16px; border-radius: var(--radius-md); background: rgba(16, 185, 129, 0.04); border: 1px solid rgba(16, 185, 129, 0.2);">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                <div>
+                    <label class="form-label" style="margin: 0; font-weight: 700; display: flex; align-items: center; gap: 6px; color: var(--text-primary);">
+                        <i data-lucide="check-square" style="width:16px;height:16px;color:var(--primary-600);"></i>
+                        Menus autorisés pour cet utilisateur
+                    </label>
+                    <small style="color: var(--text-muted); font-size: 0.78rem;">
+                        Le Tableau de bord reste toujours accessible. Cochez uniquement les rubriques que cet utilisateur peut voir et utiliser.
+                    </small>
+                </div>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="applyRolePreset()">Selon le rôle</button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="toggleAllMenus(true)">Tout cocher</button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="toggleAllMenus(false)">Tout décocher</button>
+                </div>
+            </div>
+
+            <div id="menusGrid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px;">
+                {% for checkbox in form.allowed_menus %}
+                <label class="menu-perm-card" style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--bg-card); cursor: pointer; transition: border-color 0.15s, background 0.15s;">
+                    <input
+                        type="checkbox"
+                        name="{{ checkbox.data.name }}"
+                        value="{{ checkbox.data.value }}"
+                        id="{{ checkbox.id_for_label }}"
+                        {% if checkbox.data.selected %}checked{% endif %}
+                        style="margin-top: 3px; width: 16px; height: 16px; accent-color: var(--primary-600); flex-shrink: 0;"
+                    >
+                    <div style="line-height: 1.3;">
+                        <div style="font-weight: 600; font-size: 0.88rem; color: var(--text-primary);">{{ checkbox.choice_label }}</div>
+                        <div class="menu-desc" data-key="{{ checkbox.data.value }}" style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;"></div>
+                    </div>
+                </label>
+                {% endfor %}
+            </div>
+            {% if form.allowed_menus.errors %}<div class="form-error">{{ form.allowed_menus.errors.0 }}</div>{% endif %}
+        </div>
+
         <div class="form-actions" style="margin-top:20px;">
             <a href="{% url 'staff_list' %}" class="btn btn-outline">Annuler</a>
             <button type="submit" class="btn btn-primary">
@@ -122,4 +162,60 @@
         </div>
     </form>
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const descriptions = JSON.parse('{{ menu_descriptions_json|escapejs }}');
+    const rolePresets = JSON.parse('{{ role_presets_json|escapejs }}');
+    const isEditMode = {{ form.instance.pk|yesno:"true,false" }};
+
+    document.querySelectorAll('.menu-desc').forEach(el => {
+        const key = el.getAttribute('data-key');
+        if (descriptions[key]) {
+            el.textContent = descriptions[key];
+        }
+    });
+
+    function refreshCardHighlight() {
+        document.querySelectorAll('.menu-perm-card').forEach(card => {
+            const cb = card.querySelector('input[type="checkbox"]');
+            if (cb && cb.checked) {
+                card.style.borderColor = 'var(--primary-500)';
+                card.style.background = 'rgba(16, 185, 129, 0.06)';
+            } else {
+                card.style.borderColor = 'var(--border-color)';
+                card.style.background = 'var(--bg-card)';
+            }
+        });
+    }
+
+    document.querySelectorAll('#menusGrid input[type="checkbox"]').forEach(cb => {
+        cb.addEventListener('change', refreshCardHighlight);
+    });
+
+    window.toggleAllMenus = function(state) {
+        document.querySelectorAll('#menusGrid input[type="checkbox"]').forEach(cb => {
+            cb.checked = state;
+        });
+        refreshCardHighlight();
+    };
+
+    window.applyRolePreset = function() {
+        const roleSelect = document.getElementById('id_role');
+        if (!roleSelect) return;
+        const preset = rolePresets[roleSelect.value] || [];
+        document.querySelectorAll('#menusGrid input[type="checkbox"]').forEach(cb => {
+            cb.checked = preset.includes(cb.value);
+        });
+        refreshCardHighlight();
+    };
+
+    const roleSelect = document.getElementById('id_role');
+    if (roleSelect && !isEditMode) {
+        roleSelect.addEventListener('change', window.applyRolePreset);
+    }
+
+    refreshCardHighlight();
+});
+</script>
 {% endblock %}

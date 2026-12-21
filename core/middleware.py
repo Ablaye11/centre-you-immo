@@ -73,66 +73,86 @@ class RolePermissionMiddleware:
                 if not is_allowed:
                     return redirect('tenant_dashboard')
 
-            # 3. Check roles for staff users (non-superusers)
+            # 3. Check menu-based permissions for staff users (non-superusers)
             elif not request.user.is_superuser:
-                role = request.user.profile.role
+                import re
+                allowed = set(request.user.profile.get_allowed_menus())
                 denied = False
                 msg = ""
 
-                # Employees (Only admin, manager)
-                if path.startswith('/employes/') and role not in ['admin', 'manager']:
+                # Employees (/employes/)
+                if path.startswith('/employes/') and 'employees' not in allowed:
                     denied = True
-                    msg = "Seuls les Administrateurs et Managers peuvent gérer le personnel."
+                    msg = "Vous n'avez pas l'autorisation d'accéder au menu Employés."
 
-                # Finances (Admin, manager, accountant, with special restricted access for secretary)
+                # Finances (/finances/)
                 elif path.startswith('/finances/'):
-                    if role == 'secretary':
-                        allowed_for_secretary = [
-                            '/finances/factures-salaires/',
+                    if path.startswith('/finances/rapports/'):
+                        if 'reports' not in allowed:
+                            denied = True
+                            msg = "Vous n'avez pas l'autorisation d'accéder aux Rapports & Inventaires."
+                    elif path.startswith('/finances/suivi-loyers/'):
+                        if 'rent_tracker' not in allowed and 'finance' not in allowed:
+                            denied = True
+                            msg = "Vous n'avez pas l'autorisation d'accéder au Suivi des Loyers du Mois."
+                    elif path == '/finances/factures-salaires/':
+                        if 'invoices_salaries' not in allowed and 'finance' not in allowed:
+                            denied = True
+                            msg = "Vous n'avez pas l'autorisation d'accéder aux Factures & Salaires."
+                    elif (
+                        path in (
                             '/finances/factures/creer/',
                             '/finances/factures/generer/',
                             '/finances/export/factures/',
                             '/finances/export/locataires/',
-                            '/finances/suivi-loyers/',
-                        ]
-                        is_allowed = False
-                        for allowed_path in allowed_for_secretary:
-                            if path == allowed_path:
-                                is_allowed = True
-                                break
-                        
-                        import re
-                        if (re.match(r'^/finances/factures/\d+/pdf/$', path) or
-                            re.match(r'^/finances/factures/\d+/payer/$', path) or
-                            re.match(r'^/finances/suivi-loyers/bail/\d+/action/$', path)):
-                            is_allowed = True
-                        
-                        if not is_allowed:
+                        )
+                        or re.match(r'^/finances/factures/\d+/pdf/$', path)
+                        or re.match(r'^/finances/factures/\d+/payer/$', path)
+                    ):
+                        if 'finance' not in allowed and 'invoices_salaries' not in allowed and 'rent_tracker' not in allowed:
                             denied = True
-                            msg = "Les Secrétaires n'ont accès qu'aux factures et encaissements de loyer, pas aux autres données financières."
-                    elif role not in ['admin', 'manager', 'accountant']:
+                            msg = "Vous n'avez pas l'autorisation de gérer les factures et paiements de loyer."
+                    elif re.match(r'^/finances/factures/\d+/supprimer/$', path):
+                        if 'finance' not in allowed and 'invoices_salaries' not in allowed:
+                            denied = True
+                            msg = "Vous n'avez pas l'autorisation de supprimer des factures."
+                    else:
+                        if 'finance' not in allowed:
+                            denied = True
+                            msg = "Vous n'avez pas l'autorisation d'accéder au menu Finances globales."
+
+                # Maintenance (/maintenance/)
+                elif path.startswith('/maintenance/') and 'maintenance' not in allowed:
+                    denied = True
+                    msg = "Vous n'avez pas l'autorisation d'accéder au menu Maintenance."
+
+                # Structural parts (shops, floors, malls)
+                elif path.startswith('/locataires/boutiques/') and 'shops' not in allowed:
+                    denied = True
+                    msg = "Vous n'avez pas l'autorisation d'accéder au Plan des Boutiques."
+                elif path.startswith('/locataires/etages/') and 'floors' not in allowed:
+                    denied = True
+                    msg = "Vous n'avez pas l'autorisation d'accéder à la Gestion des Étages."
+                elif re.match(r'^/locataires/centres/\d+/registre/$', path):
+                    if 'malls' not in allowed and 'tenants' not in allowed and 'rent_tracker' not in allowed:
                         denied = True
-                        msg = "Seuls les Administrateurs, Managers et Comptables peuvent accéder aux finances."
-
-                # Maintenance (Admin, manager, maintenance, secretary)
-                elif path.startswith('/maintenance/') and role not in ['admin', 'manager', 'maintenance', 'secretary']:
+                        msg = "Vous n'avez pas l'autorisation d'imprimer le registre des locataires."
+                elif path.startswith('/locataires/centres/') and 'malls' not in allowed:
                     denied = True
-                    msg = "Seuls les Administrateurs, Managers, Secrétaires et Agents de Maintenance peuvent gérer les demandes de maintenance."
+                    msg = "Vous n'avez pas l'autorisation d'accéder à la Gestion des Propriétés."
 
-                # Structural parts (shops, floors, malls) (Only admin, manager, secretary)
-                elif (path.startswith('/locataires/boutiques/') or 
-                      path.startswith('/locataires/etages/') or 
-                      path.startswith('/locataires/centres/')) and role not in ['admin', 'manager', 'secretary']:
+                # General Tenants / Leases list and detail
+                elif path.startswith('/locataires/') and 'tenants' not in allowed:
                     denied = True
-                    msg = "Seuls les Administrateurs, Managers et Secrétaires peuvent modifier la structure du centre commercial."
+                    msg = "Vous n'avez pas l'autorisation d'accéder au menu Locataires & Baux."
 
-                # General Tenants / Leases list and detail (Admin, manager, accountant, secretary)
-                elif path.startswith('/locataires/') and role not in ['admin', 'manager', 'accountant', 'secretary']:
+                # User accounts management
+                elif path.startswith('/personnel/utilisateurs/') and 'staff' not in allowed:
                     denied = True
-                    msg = "Seuls les Administrateurs, Managers, Comptables et Secrétaires peuvent accéder aux locataires et contrats de baux."
+                    msg = "Vous n'avez pas l'autorisation de gérer les Comptes Utilisateurs."
 
                 if denied:
-                    messages.error(request, f"Accès refusé : {msg}")
+                    messages.error(request, f"Accès refusé : {msg}", fail_silently=True)
                     return redirect('dashboard')
 
         response = self.get_response(request)

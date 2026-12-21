@@ -416,11 +416,14 @@ from django.db import transaction
 from django.urls import reverse_lazy
 
 class AdminRequiredMixin(UserPassesTestMixin):
-    """Enforces that the user is an admin or superuser to access the view."""
+    """Enforces that the user is a superuser, admin, or explicitly has access to 'staff' menu."""
     def test_func(self):
         return self.request.user.is_authenticated and (
             self.request.user.is_superuser or 
-            (hasattr(self.request.user, 'profile') and self.request.user.profile.role == 'admin')
+            (hasattr(self.request.user, 'profile') and (
+                self.request.user.profile.role == 'admin' or
+                self.request.user.profile.has_menu_access('staff')
+            ))
         )
 
     def handle_no_permission(self):
@@ -428,6 +431,14 @@ class AdminRequiredMixin(UserPassesTestMixin):
             messages.error(self.request, "Accès refusé : Seuls les Administrateurs ont accès à cette page.")
             return redirect('dashboard')
         return redirect('login')
+
+
+def _staff_form_extra_context():
+    from core.permissions import MENU_DESCRIPTIONS, ROLE_DEFAULT_MENUS
+    return {
+        'menu_descriptions_json': json.dumps(MENU_DESCRIPTIONS),
+        'role_presets_json': json.dumps(ROLE_DEFAULT_MENUS),
+    }
 
 
 class StaffListView(LoginRequiredMixin, AdminRequiredMixin, ListView):
@@ -464,6 +475,7 @@ class StaffCreateView(LoginRequiredMixin, AdminRequiredMixin, CreateView):
         context = super().get_context_data(**kwargs)
         context['active_menu'] = 'staff'
         context['title'] = "Créer un Compte Utilisateur"
+        context.update(_staff_form_extra_context())
         return context
 
     @transaction.atomic
@@ -474,15 +486,21 @@ class StaffCreateView(LoginRequiredMixin, AdminRequiredMixin, CreateView):
             user.set_password(password)
         user.save()
 
-        # Create or update profile
+        # Create or update profile with explicit checked menus
         role = form.cleaned_data.get('role')
         phone = form.cleaned_data.get('phone')
+        allowed_menus = form.cleaned_data.get('allowed_menus', [])
         UserProfile.objects.update_or_create(
             user=user,
-            defaults={'role': role, 'phone': phone}
+            defaults={
+                'role': role,
+                'phone': phone,
+                'has_custom_menus': True,
+                'allowed_menus': list(allowed_menus),
+            }
         )
 
-        messages.success(self.request, f"Le compte utilisateur '{user.username}' a été créé avec succès.")
+        messages.success(self.request, f"Le compte utilisateur '{user.username}' a été créé avec {len(allowed_menus)} menu(s) autorisé(s).")
         return redirect(self.success_url)
 
 
@@ -496,6 +514,7 @@ class StaffUpdateView(LoginRequiredMixin, AdminRequiredMixin, UpdateView):
         context = super().get_context_data(**kwargs)
         context['active_menu'] = 'staff'
         context['title'] = f"Modifier le Compte : {self.object.username}"
+        context.update(_staff_form_extra_context())
         return context
 
     @transaction.atomic
@@ -506,15 +525,21 @@ class StaffUpdateView(LoginRequiredMixin, AdminRequiredMixin, UpdateView):
             user.set_password(password)
         user.save()
 
-        # Update profile
+        # Update profile with explicit checked menus
         role = form.cleaned_data.get('role')
         phone = form.cleaned_data.get('phone')
+        allowed_menus = form.cleaned_data.get('allowed_menus', [])
         UserProfile.objects.update_or_create(
             user=user,
-            defaults={'role': role, 'phone': phone}
+            defaults={
+                'role': role,
+                'phone': phone,
+                'has_custom_menus': True,
+                'allowed_menus': list(allowed_menus),
+            }
         )
 
-        messages.success(self.request, f"Le compte utilisateur '{user.username}' a été mis à jour.")
+        messages.success(self.request, f"Le compte utilisateur '{user.username}' a été mis à jour ({len(allowed_menus)} menu(s) autorisé(s)).")
         return redirect(self.success_url)
 
 

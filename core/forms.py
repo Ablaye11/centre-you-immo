@@ -1,12 +1,20 @@
 from django import forms
 from django.contrib.auth.models import User
 from core.models import UserProfile
+from core.permissions import MENU_CHOICES, ROLE_DEFAULT_MENUS
+
 
 class StaffUserForm(forms.ModelForm):
     role = forms.ChoiceField(
         choices=UserProfile.ROLE_CHOICES,
-        label="Rôle / Accès",
+        label="Rôle / Profil modèle",
         widget=forms.Select(attrs={'class': 'form-control'})
+    )
+    allowed_menus = forms.MultipleChoiceField(
+        choices=MENU_CHOICES,
+        required=False,
+        label="Menus autorisés dans l'application",
+        widget=forms.CheckboxSelectMultiple()
     )
     phone = forms.CharField(
         max_length=20,
@@ -43,12 +51,16 @@ class StaffUserForm(forms.ModelForm):
             if hasattr(self.instance, 'profile'):
                 self.fields['role'].initial = self.instance.profile.role
                 self.fields['phone'].initial = self.instance.profile.phone
+                self.fields['allowed_menus'].initial = self.instance.profile.get_allowed_menus()
             self.fields['username'].disabled = True
             self.fields['username'].required = False
             self.fields['password'].help_text = "Laissez vide pour conserver le mot de passe actuel."
             self.fields['password'].label = "Nouveau mot de passe"
         else:
-            # Create mode
+            # Create mode: default preset for initial role ('secretary' or default)
+            default_role = 'secretary'
+            self.fields['role'].initial = default_role
+            self.fields['allowed_menus'].initial = ROLE_DEFAULT_MENUS.get(default_role, [])
             self.fields['password'].required = True
             self.fields['confirm_password'].required = True
 

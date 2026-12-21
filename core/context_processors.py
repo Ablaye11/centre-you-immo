@@ -5,6 +5,7 @@ Provides global context variables to all templates.
 from tenants.models import Shop, Lease
 from maintenance.models import MaintenanceRequest
 from finance.models import Invoice
+from core.permissions import ALL_MENU_KEYS
 
 
 def global_context(request):
@@ -12,12 +13,21 @@ def global_context(request):
     context = {
         'app_name': 'Gestion Immobilière YOU IMMO',
         'app_short_name': 'YOU IMMO',
+        'user_menus': {},
     }
 
     if request.user.is_authenticated:
         active_mall = getattr(request, 'active_mall', None)
         context['active_mall'] = active_mall
         context['all_malls'] = getattr(request, 'all_malls', [])
+
+        if request.user.is_superuser:
+            allowed_list = ALL_MENU_KEYS
+        elif hasattr(request.user, 'profile'):
+            allowed_list = request.user.profile.get_allowed_menus()
+        else:
+            allowed_list = []
+        context['user_menus'] = {key: (key in allowed_list) for key in ALL_MENU_KEYS}
 
         from core.models import Notification
         unread_notifs = list(Notification.objects.filter(user=request.user, is_read=False).order_by('-created_at')[:11])

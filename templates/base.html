@@ -66,25 +66,27 @@
 
                 <div class="nav-section">
                     <div class="nav-section-title">Opérations</div>
-                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'secretary' %}
+                    {% if user_menus.shops %}
                     <a href="{% url 'shop_list' %}" class="nav-item {% if active_menu == 'shops' %}active{% endif %}">
                         <i data-lucide="store" class="nav-icon"></i>
                         <span>Plan des Boutiques</span>
                     </a>
+                    {% endif %}
+                    {% if user_menus.floors %}
                     <a href="{% url 'floor_list' %}" class="nav-item {% if active_menu == 'floors' %}active{% endif %}">
                         <i data-lucide="layers" class="nav-icon"></i>
                         <span>Gestion des Étages</span>
                     </a>
                     {% endif %}
                     
-                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' or user.profile.role == 'secretary' %}
+                    {% if user_menus.tenants %}
                     <a href="{% url 'tenant_list' %}" class="nav-item {% if active_menu == 'tenants' %}active{% endif %}">
                         <i data-lucide="users" class="nav-icon"></i>
                         <span>Locataires</span>
                     </a>
                     {% endif %}
                     
-                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' or user.profile.role == 'secretary' %}
+                    {% if user_menus.rent_tracker %}
                     <a href="{% url 'monthly_rent_tracker' %}?status=unpaid" class="nav-item {% if active_menu == 'rent_tracker' %}active{% endif %}">
                         <i data-lucide="calendar-check" class="nav-icon"></i>
                         <span>Suivi Loyers du Mois</span>
@@ -94,7 +96,7 @@
                     </a>
                     {% endif %}
 
-                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' %}
+                    {% if user_menus.finance %}
                     <a href="{% url 'finance_overview' %}" class="nav-item {% if active_menu == 'finance' %}active{% endif %}">
                         <i data-lucide="wallet" class="nav-icon"></i>
                         <span>Finances</span>
@@ -104,21 +106,21 @@
                     </a>
                     {% endif %}
                     
-                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'accountant' or user.profile.role == 'secretary' %}
+                    {% if user_menus.invoices_salaries %}
                     <a href="{% url 'invoices_salaries' %}" class="nav-item {% if active_menu == 'invoices_salaries' %}active{% endif %}">
                         <i data-lucide="file-text" class="nav-icon"></i>
-                        <span>{% if user.profile.role == 'secretary' %}Factures de Loyers{% else %}Factures & Salaires{% endif %}</span>
+                        <span>{% if not user_menus.finance and not user_menus.employees %}Factures de Loyers{% else %}Factures & Salaires{% endif %}</span>
                     </a>
                     {% endif %}
                     
-                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' %}
+                    {% if user_menus.employees %}
                     <a href="{% url 'employee_list' %}" class="nav-item {% if active_menu == 'employees' %}active{% endif %}">
                         <i data-lucide="contact" class="nav-icon"></i>
                         <span>Employés</span>
                     </a>
                     {% endif %}
                     
-                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' or user.profile.role == 'maintenance' or user.profile.role == 'secretary' %}
+                    {% if user_menus.maintenance %}
                     <a href="{% url 'maintenance_list' %}" class="nav-item {% if active_menu == 'maintenance' %}active{% endif %}">
                         <i data-lucide="wrench" class="nav-icon"></i>
                         <span>Maintenance</span>
@@ -129,27 +131,29 @@
                     {% endif %}
                 </div>
 
+                {% if user_menus.malls or user_menus.reports or user_menus.staff %}
                 <div class="nav-section">
                     <div class="nav-section-title">Gestion</div>
-                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'manager' %}
+                    {% if user_menus.malls %}
                     <a href="{% url 'mall_list' %}" class="nav-item {% if active_menu == 'malls' %}active{% endif %}">
                         <i data-lucide="building-2" class="nav-icon"></i>
                         <span>Gestion des Propriétés</span>
                     </a>
                     {% endif %}
-                    {% if user.is_superuser or user.profile.role == 'admin' or user.profile.role == 'accountant' %}
+                    {% if user_menus.reports %}
                     <a href="{% url 'report_overview' %}" class="nav-item {% if active_menu == 'reports' %}active{% endif %}">
                         <i data-lucide="bar-chart-3" class="nav-icon"></i>
                         <span>Rapports & Inventaires</span>
                     </a>
                     {% endif %}
-                    {% if user.is_superuser or user.profile.role == 'admin' %}
+                    {% if user_menus.staff %}
                     <a href="{% url 'staff_list' %}" class="nav-item {% if active_menu == 'staff' %}active{% endif %}">
                         <i data-lucide="user-cog" class="nav-icon"></i>
                         <span>Comptes Utilisateurs</span>
                     </a>
                     {% endif %}
                 </div>
+                {% endif %}
 
                 <div class="nav-section" style="margin-top: auto;">
                     <div class="nav-section-title">Système</div>

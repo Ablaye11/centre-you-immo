@@ -635,15 +635,15 @@ class ExpenseDeleteView(LoginRequiredMixin, DeleteView):
 
 
 class ReportPermissionMixin(UserPassesTestMixin):
-    """Restricts access to Report page and export to admin, accountant, or superuser."""
+    """Restricts access to Report page and export to users authorized for 'reports' menu."""
     def test_func(self):
         user = self.request.user
         if user.is_superuser:
             return True
-        return hasattr(user, 'profile') and user.profile.role in ['admin', 'accountant']
+        return hasattr(user, 'profile') and user.profile.has_menu_access('reports')
 
     def handle_no_permission(self):
-        messages.error(self.request, "Accès refusé. Seuls l'administrateur et le comptable ont accès aux rapports et inventaires.")
+        messages.error(self.request, "Accès refusé. Vous n'avez pas l'autorisation d'accéder aux rapports et inventaires.")
         return redirect('dashboard')
 
 
@@ -1177,10 +1177,10 @@ class MonthlyClosureView(LoginRequiredMixin, View):
             messages.error(request, "Aucun centre commercial actif sélectionné.")
             return redirect('dashboard')
 
-        # Check permission: admin, manager, accountant, or superuser
+        # Check permission: superuser or user with access to 'finance'
         is_authorized = request.user.is_superuser or (
             hasattr(request.user, 'profile') and 
-            request.user.profile.role in ['admin', 'manager', 'accountant']
+            request.user.profile.has_menu_access('finance')
         )
         if not is_authorized:
             messages.error(request, "Permission refusée. Vous n'avez pas l'autorisation d'effectuer la clôture mensuelle.")
